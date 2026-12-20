@@ -124,14 +124,14 @@ After normalization, every station has:
 
 ## Docs
 
-`docs/` holds dated design and engineering notes (excluded from Vercel deploys via `.vercelignore`). Most useful before touching related code: `review-2026-11-05.md` (latest security/performance audit and open items), `map-provider.md` (2GIS integration decisions), `api-audit-2026-10-28.md` + `api-baseline-*.json` (feed quirks), `liquid-glass.md` (the Glisse port: what was taken, what was not, and why), `DESIGN.md` (native-app design brief for Stitch — deliberately differs from the web house style).
+`docs/` holds dated design and engineering notes (excluded from Vercel deploys via `.vercelignore`). Most useful before touching related code: `review-2026-11-05.md` (latest security/performance audit and open items), `map-provider.md` (2GIS integration decisions), `api-audit-2026-10-28.md` + `api-baseline-*.json` (feed quirks), `liquid-glass.md` (the Glisse port: what was taken, what was not, and why), `DESIGN.md` (native-app design brief for Stitch — deliberately differs from the web house style). The rest (`native-stack.md`, `screens.md`, `stitch-workflow.md`, `banners.md`, `design/`) concern the planned native app and marketing, not this web code.
 
 `AGENTS.md` is a copy of this file for other coding agents; keep the two in sync.
 
 ## Design System — Apple HIG for Web
 
 This project follows Apple Human Interface Guidelines adapted for web.
-Use the `apple-design` skill for all UI decisions.
+Use the `apple-design` skill for UI decisions when it is installed — it is **not** part of this repo (`.claude/` holds only `agents/security-reviewer.md`, a read-only security review subagent), so without it apply the rules below directly.
 
 ### Framework translation rules
 When the skill references iOS/mobile patterns, translate to web:
@@ -213,7 +213,7 @@ control means reusing `.lens-body` and `bindLensPress`, not a new indicator.
 
 ### Workflow
 When user asks for UI work, follow this order:
-1. Consult SKILL.md for the review methodology
-2. Load relevant references from references/hig/ for the topic
-3. Generate web-appropriate code (React/Vue/vanilla HTML+CSS)
+1. If the `apple-design` skill is available, consult its SKILL.md for the review methodology and the relevant `references/hig/` pages
+2. Write vanilla HTML/CSS/JS — the app has no framework or build step, so never introduce React/Vue
+3. Bump the `?v=N` cache-busting version (see *PWA & Deployment*) and run `node --test tests/*.cjs`
 4. Suggest a design review before shipping
