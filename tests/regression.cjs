@@ -68,7 +68,7 @@ test('parking retries after failure even when stale zones are in memory',async()
  const r=await vm.runInContext('parkingAPI.fetchZones()',c);assert.equal(calls,2);assert.equal(r[0].id,1);assert.equal(vm.runInContext('parkingAPI.lastError',c),null);
 });
 test('parking session initializes once across reload attempts',async()=>{
- let inits=0;const c=context(['js/app.js'],{document:{addEventListener(){}},parkingSession:{init(){inits++;}},parkingAPI:{fetchZones:async()=>[]}});
+ let inits=0;const c=context(['js/app.js'],{document:{addEventListener(){}},parkingSession:{init(){inits++;}},parkingAPI:{fetchZones:async()=>[],getRegions:()=>[]},ui:{renderParkingRegions(){}}});
  await vm.runInContext('app.loadParking()',c);await vm.runInContext('app.loadParking()',c);assert.equal(inits,1);
 });
 
