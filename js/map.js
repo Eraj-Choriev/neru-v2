@@ -5,10 +5,12 @@ class StationMap {
     this.stations = new Map();
     this.zones = new Map();
     this.parkingVisible = false;
+    this.parkingRegion = null;
     this.stationsVisible = true;
     this.parkingLines = [];
     this._icons = new Map();
     this._followUser = false;
+    this.trafficEnabled = false;
   }
 
   init(containerId = 'map') {
@@ -26,6 +28,7 @@ class StationMap {
       copyright: 'topRight',
       controlsLayoutPadding: { top: 96, right: 16, bottom: 88, left: 16 },
     });
+    this._bindTrafficToggle();
     this.stationCluster = this._cluster(false);
     this.parkingCluster = this._cluster(true);
     const zoom = document.createElement('div');
@@ -68,6 +71,31 @@ class StationMap {
       if (e.key === 'Escape') { this.closePopup(); this._closeSpider(); }
     });
     return this.map;
+  }
+
+  _bindTrafficToggle() {
+    const button = document.getElementById('traffic-toggle');
+    if (!button || !this.map) return;
+    const sync = (enabled) => {
+      this.trafficEnabled = Boolean(enabled);
+      button.setAttribute('aria-pressed', String(this.trafficEnabled));
+      button.classList.toggle('is-active', this.trafficEnabled);
+      const label = i18n.t(this.trafficEnabled ? 'trafficHide' : 'trafficShow');
+      button.setAttribute('aria-label', label);
+      button.title = label;
+    };
+    button.addEventListener('click', () => {
+      const enabled = typeof this.map.isTrafficOn === 'function'
+        ? !this.map.isTrafficOn()
+        : !this.trafficEnabled;
+      if (enabled) this.map.showTraffic();
+      else this.map.hideTraffic();
+      sync(enabled);
+    });
+    this.map.on('trafficshow', () => sync(true));
+    this.map.on('traffichide', () => sync(false));
+    window.addEventListener('langchange', () => sync(this.trafficEnabled));
+    sync(typeof this.map.isTrafficOn === 'function' ? this.map.isTrafficOn() : false);
   }
 
   _icon(color, glyph = 'bolt') {
@@ -148,7 +176,10 @@ class StationMap {
   }
 
   _syncParking() {
-    const zones = this.parkingVisible ? [...this.zones.values()] : [];
+    const zones = this.parkingVisible
+      ? [...this.zones.values()].filter((zone) => this.parkingRegion === null ||
+        String(zone.city || '').trim() === this.parkingRegion)
+      : [];
     const signature = JSON.stringify(zones.map(z => [z.id, z.lat, z.lng, z.a, z.b]));
     if (signature === this._parkingSignature) return;
     this._parkingSignature = signature;
@@ -173,6 +204,37 @@ class StationMap {
     this.setStationsVisible(!on);
     this._syncParking();
     this.closePopup();
+  }
+  setParkingRegion(region = null) {
+    const next = region === null ? null : String(region).trim();
+    if (next === this.parkingRegion) return;
+    this._closeSpider();
+    this.closePopup();
+    this.parkingRegion = next;
+    this._syncParking();
+  }
+  focusParkingRegion(zones) {
+    if (!zones?.length || !this.map) return;
+    this._closeSpider();
+    this.closePopup();
+    const points = zones.flatMap((zone) => [zone.a, zone.b, [zone.lat, zone.lng]])
+      .filter((point) => Array.isArray(point) && Number.isFinite(Number(point[0])) && Number.isFinite(Number(point[1])));
+    if (!points.length) return;
+    const lats = points.map((point) => Number(point[0]));
+    const lngs = points.map((point) => Number(point[1]));
+    if (typeof this.map.fitBounds === 'function') {
+      this.map.fitBounds({
+        southWest: [Math.min(...lngs), Math.min(...lats)],
+        northEast: [Math.max(...lngs), Math.max(...lats)],
+      }, {
+        padding: { top: 112, bottom: 184, left: 40, right: 40 },
+        maxZoom: 15,
+        animation: this._animation(),
+      });
+      return;
+    }
+    this.flyTo(lats.reduce((sum, value) => sum + value, 0) / lats.length,
+      lngs.reduce((sum, value) => sum + value, 0) / lngs.length, 14);
   }
   setStationsVisible(on) { this.stationsVisible = !!on; this._syncStations(); }
   isParkingVisible() { return this.parkingVisible; }
@@ -211,7 +273,9 @@ class StationMap {
       }
       const button = e.target.closest('[data-action]');
       if (!button) return;
-      if (button.dataset.action === 'route') window.dispatchEvent(new CustomEvent('routeRequest', { detail: { stationId: button.dataset.stationId } }));
+      if (button.dataset.action === 'route') window.dispatchEvent(new CustomEvent('routeRequest', {
+        detail: { stationId: button.dataset.stationId, connectorId: button.dataset.connectorId },
+      }));
       if (button.dataset.action === 'zone-rules') window.dispatchEvent(new CustomEvent('parkingRulesRequest'));
       if (button.dataset.action === 'zone-start') window.dispatchEvent(new CustomEvent('parkingStartRequest', { detail: { zoneId: button.dataset.id } }));
       if (button.dataset.action === 'select-station') this.openStationPopup(button.dataset.id);
@@ -385,10 +449,6 @@ class StationMap {
       line.animate([{ opacity: 1 }, { opacity: 0 }], { ...fold, duration: 160 }),
     ]);
     for (const web of spider.webs || []) closing.push(web.animate([{ opacity: 1 }, { opacity: 0 }], { ...fold, duration: 160 }));
-    if (spider.plate) closing.push(spider.plate.animate([
-      { opacity: 1, transform: 'translate(-50%, -50%) scale(1)' },
-      { opacity: 0, transform: 'translate(-50%, -50%) scale(.55)' },
-    ], { ...fold, duration: 260, delay: 40 }));
     Promise.all(closing.map(animation => animation.finished.catch(() => {}))).then(() => spider.element.remove());
   }
 
@@ -408,13 +468,13 @@ class StationMap {
       bottom: (dock?.height ? dock.top - bounds.top : bounds.height) - 8,
     };
     const layout = this._spiderLayout(sorted.length, Math.min(area.right - area.left, area.bottom - area.top) / 2);
-    const plateR = layout.extent + 10;
+    const fitRadius = layout.extent + 10;
     const origin = this.map.project(coordinates);
 
     // Fit the web on screen by moving the map, then open over the cluster's
     // new position.
-    const need = (lo, hi, at) => at - plateR < lo && at + plateR > hi ? (lo + hi) / 2 - at
-      : at - plateR < lo ? lo - (at - plateR) : at + plateR > hi ? hi - (at + plateR) : 0;
+    const need = (lo, hi, at) => at - fitRadius < lo && at + fitRadius > hi ? (lo + hi) / 2 - at
+      : at - fitRadius < lo ? lo - (at - fitRadius) : at + fitRadius > hi ? hi - (at + fitRadius) : 0;
     const dx = need(area.left, area.right, origin[0]), dy = need(area.top, area.bottom, origin[1]);
     if (!panned && (Math.abs(dx) > 1 || Math.abs(dy) > 1) && this.map.unproject && this.map.getCenter) {
       const token = this._pendingGroup = {};
@@ -435,12 +495,6 @@ class StationMap {
     const count = sorted.length;
     const hubColor = color || (parking ? '#087eac' : sorted.some(p => p.userData?.free) ? '#15834b' : '#c44343');
     const layer = document.createElement('div'); layer.className = 'nur-spider';
-
-    // Frosted plate: lifts the web off the map's own labels and lines.
-    const plate = document.createElement('div');
-    plate.className = 'nur-spider-plate';
-    plate.style.cssText = `left:${ox}px;top:${oy}px;width:${plateR * 2}px;height:${plateR * 2}px`;
-    layer.append(plate);
 
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); layer.append(svg);
     const ns = svg.namespaceURI;
@@ -491,10 +545,6 @@ class StationMap {
         { transform: 'translate(-50%, -50%) scale(1.05)', offset: .7 },
         { transform: 'translate(-50%, -50%) scale(1)' },
       ], { duration: 420, easing: 'ease-out' }));
-      animations.push(plate.animate([
-        { opacity: 0, transform: 'translate(-50%, -50%) scale(.35)' },
-        { opacity: 1, transform: 'translate(-50%, -50%) scale(1)' },
-      ], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }));
       webs.forEach((web, ring) => animations.push(web.animate([{ opacity: 0 }, { opacity: 1 }],
         { duration: 360, delay: 120 + ring * 60, easing: 'ease-out', fill: 'backwards' })));
       const step = Math.min(22, 220 / count);
@@ -508,7 +558,7 @@ class StationMap {
         ], { duration: 460, delay, easing: 'cubic-bezier(.34,1.42,.64,1)', fill: 'backwards' }));
       });
     }
-    this._spider = { element: layer, positions, animations, reveal, webs, plate, hub, parking, origin: [ox, oy], ids: sorted.map(p => String(p.userData.id)) };
+    this._spider = { element: layer, positions, animations, reveal, webs, hub, parking, origin: [ox, oy], ids: sorted.map(p => String(p.userData.id)) };
   }
   setUserLocation(lat, lng, { accuracy, heading } = {}) {
     const coordinates = [lng, lat];
@@ -578,6 +628,7 @@ class StationMap {
     // wherever the user meets it.
     const sch = (typeof parseSchedule === 'function') ? parseSchedule(zone.schedule) : null;
     let scheduleRow = '';
+    let statusRow = '';
     const CLOCK_SVG = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>`;
     if (sch || zone.schedule) {
       const time = sch ? (sch.is24 ? '24/7' : `${sch.open}–${sch.close}`) : zone.schedule;
@@ -587,14 +638,14 @@ class StationMap {
       } else if (sch) {
         // Outside the paid window the strip is simply free to use.
         badge = sch.isOpen
-          ? `<span class="open-now">${esc(i18n.t('pkPaidNow'))}</span>`
-          : `<span class="open-now">${esc(i18n.t('pkFreeNow'))}</span>`;
+          ? `<span class="open-now pk-status-paid">${esc(i18n.t('pkPaidNow'))}</span>`
+          : `<span class="open-now pk-status-free">${esc(i18n.t('pkFreeNow'))}</span>`;
       }
+      statusRow = badge ? `<div class="pk-current-status">${badge}</div>` : '';
       scheduleRow = `
         <div class="popup-schedule-row">
           <span class="popup-schedule-icon">${CLOCK_SVG}</span>
           <span class="popup-schedule-time">${esc(time)}</span>
-          ${badge}
         </div>`;
     }
 
@@ -650,6 +701,8 @@ class StationMap {
 
         <div class="popup-divider"></div>
 
+        ${statusRow}
+
         <div class="chip-row">
           <div class="chip chip--tariff">
             <span class="chip-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 8.5h3a2 2 0 0 1 0 4h-3v4"/><path d="M9.5 12.5h3.5"/></svg></span>
@@ -688,6 +741,12 @@ class StationMap {
 
   buildPopup(station) {
     const escHtml = (v) => this._esc(v);
+    const activeRoute = typeof stationRouter !== 'undefined' ? stationRouter.activeRoute : null;
+    const routeTargetsStation = activeRoute && String(activeRoute.station?.id) === String(station.id);
+    const recommendedConnector = routeTargetsStation
+      ? station.connectors.find((connector) => String(connector.id) === String(activeRoute.connectorId))
+      : stationFinder.getRecommendedConnector(station);
+    const targetConnectorId = recommendedConnector?.id ?? null;
 
     // Schedule parsing
     const sch = (typeof parseSchedule === 'function') ? parseSchedule(station.schedule) : null;
@@ -728,12 +787,10 @@ class StationMap {
     if (typeof geoLocation !== 'undefined' && geoLocation.userLat != null && geoLocation.userLng != null) {
       const km = GeoLocation.distanceBetween(geoLocation.userLat, geoLocation.userLng, station.lat, station.lng);
       const d = GeoLocation.formatDistance(km);
-      const walkMin = Math.round(km * 12);
-      const walkSuffix = walkMin > 0 ? ` · ${walkMin}${escHtml(i18n.t('minSuffix'))}` : '';
       distChip = `
         <div class="chip chip--dist">
           <span class="chip-icon">${PIN_SVG}</span>
-          <span class="chip-value">${escHtml(d.value)}<span class="unit">${escHtml(i18n.t(d.unit))}</span>${walkSuffix}</span>
+          <span class="chip-value">${escHtml(d.value)}<span class="unit">${escHtml(i18n.t(d.unit))}</span></span>
         </div>`;
     }
 
@@ -756,27 +813,29 @@ class StationMap {
     // level, so its width always matches the number printed beside it.
     const connRows = station.connectors.map((c) => {
       if (c.isAvailable) {
+        const isTarget = targetConnectorId != null && String(c.id) === String(targetConnectorId);
         return `
-          <div class="conn conn--free">
-            <span class="conn-id" role="img" aria-label="${escHtml(i18n.t('connector'))} ${escHtml(c.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Zm6 9v4"/></svg></span>
-            <span class="conn-number" aria-hidden="true">#${escHtml(c.id)}</span>
+          <div class="conn conn--free ${isTarget ? 'conn--target' : ''}">
+            <span class="conn-id" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Zm6 9v4"/></svg></span>
+            <span class="conn-number">${escHtml(i18n.t('connectorLabel'))} ${escHtml(c.id)}${isTarget ? `<small class="conn-target-label">${escHtml(i18n.t(routeTargetsStation ? 'routeTarget' : 'recommendedConnector'))}</small>` : ''}</span>
             <span class="conn-state">
-              <span class="conn-pip" aria-hidden="true"></span>
+              <svg class="conn-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg>
               ${escHtml(i18n.t('available'))}
             </span>
           </div>`;
       }
 
+      const isTarget = targetConnectorId != null && String(c.id) === String(targetConnectorId);
       const level = Math.max(0, Math.min(100, Math.round(c.chargeLevel || 0)));
       if (c.isCharging || c.isStarting || level > 0) {
         const tone = level >= 80 ? 'tone-high' : level >= 40 ? 'tone-mid' : 'tone-low';
         return `
-          <div class="conn conn--charging">
-            <span class="conn-id" role="img" aria-label="${escHtml(i18n.t('connector'))} ${escHtml(c.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Zm6 9v4"/></svg></span>
-            <span class="conn-number" aria-hidden="true">#${escHtml(c.id)}</span>
+          <div class="conn conn--charging ${isTarget ? 'conn--target' : ''}">
+            <span class="conn-id" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Zm6 9v4"/></svg></span>
+            <span class="conn-number">${escHtml(i18n.t('connectorLabel'))} ${escHtml(c.id)}${isTarget ? `<small class="conn-target-label">${escHtml(i18n.t('routeTarget'))}</small>` : ''}</span>
             <div class="conn-body">
               <div class="conn-line">
-                <span class="conn-state conn-state--charging">${escHtml(i18n.t(c.isStarting ? 'startCharging' : 'charging'))}</span>
+                <span class="conn-state conn-state--charging"><svg class="conn-state-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 13h6l-1 9 11-13h-7z"/></svg>${escHtml(i18n.t(c.isStarting ? 'startCharging' : 'charging'))}</span>
               </div>
               <div class="conn-gauge">
                 <div class="conn-meter" role="progressbar" aria-valuenow="${level}" aria-valuemin="0" aria-valuemax="100" aria-label="${escHtml(i18n.t('chargeLabel'))}">
@@ -789,12 +848,15 @@ class StationMap {
       }
 
       return `
-        <div class="conn conn--busy">
-          <span class="conn-id" role="img" aria-label="${escHtml(i18n.t('connector'))} ${escHtml(c.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Zm6 9v4"/></svg></span>
-            <span class="conn-number" aria-hidden="true">#${escHtml(c.id)}</span>
-          <span class="conn-state conn-state--busy">${escHtml(i18n.t('occupied'))}</span>
+        <div class="conn conn--busy ${isTarget ? 'conn--target' : ''}">
+          <span class="conn-id" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Zm6 9v4"/></svg></span>
+          <span class="conn-number">${escHtml(i18n.t('connectorLabel'))} ${escHtml(c.id)}${isTarget ? `<small class="conn-target-label">${escHtml(i18n.t('routeTarget'))}</small>` : ''}</span>
+          <span class="conn-state conn-state--busy"><svg class="conn-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>${escHtml(i18n.t('occupied'))}</span>
         </div>`;
     }).join('');
+    const connSectionHead = station.connectors.length
+      ? `<div class="conn-section-head"><span>${escHtml(i18n.t('connectors'))}</span></div>`
+      : '';
 
     const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${station.lat},${station.lng}`;
 
@@ -825,10 +887,11 @@ class StationMap {
 
         ${scheduleRow}
         ${typeof stationAnalytics !== 'undefined' ? stationAnalytics.stationHistoryHtml(station.id) : ''}
+        ${connSectionHead}
         <div class="conn-list">${connRows}</div>
 
         <div class="popup-actions">
-          <button class="btn btn-primary" data-action="route" data-station-id="${station.id}">
+          <button class="btn btn-primary" data-action="route" data-station-id="${escHtml(station.id)}" data-connector-id="${escHtml(targetConnectorId ?? '')}" aria-label="${escHtml(i18n.t('routeToConnector'))} #${escHtml(targetConnectorId ?? '')}" ${targetConnectorId == null ? 'disabled' : ''}>
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 12 5 10 9 14 15 8 19 12"/><path d="M3 18h18"/></svg>
             ${escHtml(i18n.t('routeLabel'))}
             <span class="btn-arrow" aria-hidden="true">→</span>

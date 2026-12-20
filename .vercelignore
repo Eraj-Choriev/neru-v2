@@ -8,3 +8,5 @@ tests/
 docs/
 .env
 .env.*
+design-artifacts/
+designs/

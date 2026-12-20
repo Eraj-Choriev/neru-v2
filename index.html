@@ -11,10 +11,12 @@
   <meta property="og:type" content="website">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://api.parking.dc.tj" crossorigin>
+  <link rel="preconnect" href="https://api.allorigins.win" crossorigin>
   <!-- Web fonts must not block first paint: load as print, switch to all once fetched (system fallback until then). -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'">
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap"></noscript>
-  <link rel="stylesheet" href="css/style.css?v=62">
+  <link rel="stylesheet" href="css/style.css?v=69">
 
   <!-- Favicon + PWA -->
   <link rel="icon" type="image/png" sizes="192x192" href="/assets/icons/icon-192.png">
@@ -121,8 +123,29 @@
       </div>
     </div>
 
+    <button class="pk-region-trigger" id="pk-region-trigger" type="button"
+            aria-haspopup="dialog" aria-controls="pk-regions-modal" aria-expanded="false" data-glass>
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 21s-7-5.1-7-12a7 7 0 1 1 14 0c0 6.9-7 12-7 12Z"/>
+        <circle cx="12" cy="9" r="2.2"/>
+      </svg>
+      <span class="pk-region-trigger-copy">
+        <span class="pk-region-trigger-label" data-i18n="pkRegionFilter">Регион</span>
+        <strong id="pk-region-current" data-i18n="pkAllRegions">Все регионы</strong>
+      </span>
+      <span class="pk-region-trigger-count" id="pk-region-count" aria-hidden="true">0</span>
+      <svg class="pk-region-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+    </button>
+
     <!-- ===== Map ===== -->
     <div id="map"></div>
+
+    <button class="traffic-toggle" id="traffic-toggle" type="button" aria-pressed="false" aria-label="Show traffic" title="Show traffic" data-glass>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 19h16M6 15h12M8 11h8M10 7h4"/><circle cx="6" cy="15" r="1" fill="currentColor"/><circle cx="17" cy="11" r="1" fill="currentColor"/>
+      </svg>
+      <span data-i18n="traffic">Трафик</span>
+    </button>
 
     <!-- Decorative scanline overlay (pointer-events: none) -->
     <div class="map-vignette" aria-hidden="true"></div>
@@ -141,9 +164,15 @@
 
     <!-- ===== FAB — Find Nearest ===== -->
     <button class="fab" id="fab-find" aria-label="Find nearest station">
-      <span class="fab-bolt" aria-hidden="true">
+      <span class="fab-bolt fab-icon--ev" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
           <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+        </svg>
+      </span>
+      <span class="fab-bolt fab-icon--parking" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s-7-5.2-7-12a7 7 0 1 1 14 0c0 6.8-7 12-7 12z"/>
+          <path d="M10 15V8h3a2 2 0 1 1 0 4h-3"/>
         </svg>
       </span>
       <span class="fab-text-full" data-i18n="findNearest">Наздиктаринро ёб</span>
@@ -183,23 +212,14 @@
     </aside>
 
     <!-- ===== Loading Overlay ===== -->
-    <div class="loading-overlay" id="loading-overlay" role="status" aria-live="polite">
-      <div class="loader-wrap">
-        <div class="nur-loader" aria-hidden="true">
-          <div style="--i: 1; --inset: 44%" class="nur-box">
-            <div class="nur-loader-logo">
-              <img src="logo.png" alt="" />
-            </div>
-          </div>
-          <div style="--i: 2; --inset: 40%" class="nur-box"></div>
-          <div style="--i: 3; --inset: 36%" class="nur-box"></div>
-          <div style="--i: 4; --inset: 32%" class="nur-box"></div>
-          <div style="--i: 5; --inset: 28%" class="nur-box"></div>
-          <div style="--i: 6; --inset: 24%" class="nur-box"></div>
-          <div style="--i: 7; --inset: 20%" class="nur-box"></div>
-          <div style="--i: 8; --inset: 16%" class="nur-box"></div>
-        </div>
-        <p class="loading-text" data-i18n="loading">Боркунӣ...</p>
+    <div class="loading-overlay" id="loading-overlay" role="status" aria-live="polite" aria-atomic="true">
+      <div class="loading-panel">
+        <span class="loading-spinner" aria-hidden="true"></span>
+        <span class="loading-copy">
+          <strong class="loading-title" data-i18n="loadingStations">Загружаем станции</strong>
+          <span class="loading-detail" data-i18n="loadingStationsDetail">Обновляем статусы зарядок</span>
+        </span>
+        <span class="loading-progress" aria-hidden="true"><span></span></span>
       </div>
     </div>
 
@@ -253,6 +273,7 @@
         </div>
         <div class="route-info">
           <span class="route-dest" id="route-dest"></span>
+          <span class="route-target" id="route-target"></span>
           <div class="route-meta">
             <span class="route-distance" id="route-distance">—</span>
             <span class="route-sep" aria-hidden="true">·</span>
@@ -303,9 +324,9 @@
         <span class="tabbar-label" data-i18n="tabAnalytics">Аналитика</span>
       </button>
     </nav>
-      <button class="tabbar-search" id="tab-find" type="button" aria-labelledby="tab-find-label" data-glass>
+      <button class="tabbar-search" id="tab-find" type="button" aria-label="Find nearest station" data-glass>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="7"/><path d="m16 16 4.5 4.5"/></svg>
-        <span id="tab-find-label" class="tabbar-search-label" data-i18n="tabFind">Найти</span>
+        <span id="tab-find-label" class="tabbar-search-label" data-i18n="findNearestStation">Найти ближайшую станцию</span>
       </button>
     </div>
 
@@ -326,6 +347,23 @@
       </div>
     </div>
 
+    <!-- ===== Parking regions ===== -->
+    <div class="an-modal pk-regions-modal" id="pk-regions-modal" role="dialog" aria-modal="true"
+         aria-labelledby="pk-regions-title" hidden>
+      <div class="an-card">
+        <header class="an-head">
+          <div class="an-head-text">
+            <span class="an-eyebrow"><span class="an-live" aria-hidden="true"></span><span id="pk-regions-updated" data-i18n="pkRegionLoading">Загрузка данных парковок</span></span>
+            <h2 class="an-title" id="pk-regions-title" data-i18n="pkRegionsTitle">Парковки по регионам</h2>
+          </div>
+          <button class="an-close" id="pk-regions-close" type="button" aria-label="Close region filter">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </header>
+        <div class="an-body pk-regions-body" id="pk-regions-body"></div>
+      </div>
+    </div>
+
     <!-- ===== Parking session card ===== -->
     <div class="pk-session" id="pk-session" role="status" aria-live="polite">
       <div class="pk-session-main">
@@ -340,7 +378,9 @@
           <svg class="pk-voice-ic pk-voice-ic--off" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
         </button>
         <div class="pk-session-meter">
+          <span class="pk-session-time-label" data-i18n="pkElapsed">Elapsed</span>
           <span class="pk-session-timer" id="pk-timer">00:00</span>
+          <span class="pk-session-cost-label" data-i18n="pkEstimatedCost">Estimated cost</span>
           <span class="pk-session-cost" id="pk-cost">0</span>
         </div>
       </div>
@@ -379,24 +419,24 @@
   </div>
 
   <!-- App Modules (order matters) -->
-  <script src="js/i18n.js?v=62"></script>
-  <script src="js/api.js?v=62"></script>
-  <script src="js/parking.js?v=62"></script>
-  <script src="js/geolocation.js?v=62"></script>
-  <script src="js/finder.js?v=62"></script>
+  <script src="js/i18n.js?v=69"></script>
+  <script src="js/api.js?v=69"></script>
+  <script src="js/parking.js?v=69"></script>
+  <script src="js/geolocation.js?v=69"></script>
+  <script src="js/finder.js?v=69"></script>
   <script src="https://mapgl.2gis.com/api/js/v1"></script>
   <!-- Pinned + SRI: a tampered CDN file is refused instead of executed. Update the hash when bumping the version. -->
   <script src="https://unpkg.com/@2gis/mapgl-clusterer@2.5.2/dist/clustering.js" integrity="sha384-/elyHJy00s/J+lL6X7H8JHc3Vy3xFMc25glgaVtMU7/Ko2tryYsOHi6V4Z71D0Rr" crossorigin="anonymous"></script>
-  <script src="js/config.js?v=62"></script>
-  <script src="js/map.js?v=62"></script>
-  <script src="js/ui.js?v=62"></script>
-  <script src="js/notifications.js?v=62"></script>
-  <script src="js/router.js?v=62"></script>
-  <script src="js/analytics.js?v=62"></script>
-  <script src="js/parking-session.js?v=62"></script>
-  <script src="js/pwa.js?v=62"></script>
-  <script src="js/glass.js?v=62"></script>
-  <script src="js/app.js?v=62"></script>
+  <script src="js/config.js?v=69"></script>
+  <script src="js/map.js?v=69"></script>
+  <script src="js/ui.js?v=69"></script>
+  <script src="js/notifications.js?v=69"></script>
+  <script src="js/router.js?v=69"></script>
+  <script src="js/analytics.js?v=69"></script>
+  <script src="js/parking-session.js?v=69"></script>
+  <script src="js/pwa.js?v=69"></script>
+  <script src="js/glass.js?v=69"></script>
+  <script src="js/app.js?v=69"></script>
   <script>
     // Token comes from js/config.js (generated from env); empty → no analytics.
     if (window.NUR_ANALYTICS_TOKEN && location.protocol === 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
