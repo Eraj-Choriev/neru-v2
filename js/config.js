@@ -2,7 +2,7 @@
 // Committed for now so deploys work without Vercel env vars; once
 // NUR_2GIS_KEY is set there, the build regenerates this file.
 window.NUR_MAP_CONFIG = Object.freeze({
-  key: "dd21d7f0-9c58-4dc0-a843-9bb34721386e",
+  key: "3c2ef081-c58f-4a6d-afa6-d6d815f51d87",
   center: [68.7738, 38.5598], // Dushanbe, [lng, lat]
 });
 window.NUR_ANALYTICS_TOKEN = "564d13df8dba417a9193fe33cef8e220";
