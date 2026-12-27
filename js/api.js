@@ -132,11 +132,22 @@ const SITE_RADIUS_M = 250;
 /**
  * Units of one site are separate records named "<site> №3". Give them a shared
  * `siteKey`. The name alone is not enough: "CityPower" is two places 2 km apart.
+ * A bare number ("Райхон 4") may be a house number, so it only counts as a unit
+ * when another unit with the same base stands on the same spot.
  */
 function assignSites(stations) {
   const sites = new Map();
+  const bare = (s) => String(s.name).match(/^(.*\D)\s+(\d{1,2})\s*$/s);
+  const spot = (s, base) => `${base}|${s.lat.toFixed(4)}|${s.lng.toFixed(4)}`;
+  const twins = new Map();
   for (const s of stations) {
-    const [, base, unit] = String(s.name).match(/^(.*?)(?:\s*№\s*(\d+))?\s*$/s) || [null, s.name, null];
+    const m = bare(s);
+    if (m) twins.set(spot(s, m[1]), (twins.get(spot(s, m[1])) || 0) + 1);
+  }
+  for (const s of stations) {
+    const m = bare(s);
+    const [, base, unit] = m && !m[1].includes('№') && twins.get(spot(s, m[1])) > 1 ? m
+      : String(s.name).match(/^(.*?)(?:\s*№\s*(\d+))?\s*$/s) || [null, s.name, null];
     s.siteName = base.replace(/\s+/g, ' ').trim() || s.name;
     s.unit = unit ? Number(unit) : null;
     const name = s.siteName.toLowerCase();

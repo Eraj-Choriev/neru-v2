@@ -78,6 +78,9 @@ test('units of one forecourt are one site; the same name 2 km away is another', 
   const c = context(['js/api.js']);
   c.list = [{ name: 'Парк №1', lat: 38.56, lng: 68.77 }, { name: 'Парк  №2', lat: 38.5601, lng: 68.7701 }, { name: 'Парк №1', lat: 38.58, lng: 68.77 }];
   assert.equal(c.run('assignSites(list).map((s) => s.siteKey).join("|")'), 'парк|парк|парк#1');
+  // Unit numbers without "№" count only on one spot; elsewhere they are house numbers.
+  c.list = [{ name: 'Райхон 1', lat: 38.59, lng: 68.74 }, { name: 'Райхон 4', lat: 38.59, lng: 68.74 }, { name: 'ул. Айни 12', lat: 38.56, lng: 68.77 }, { name: 'ул. Айни 14', lat: 38.561, lng: 68.77 }];
+  assert.equal(c.run('assignSites(list).map((s) => `${s.siteKey}/${s.unit}`).join("|")'), 'райхон/1|райхон/4|ул. айни 12/null|ул. айни 14/null');
 });
 
 test('after hours a site is closed, unless a car is charging there', async () => {
