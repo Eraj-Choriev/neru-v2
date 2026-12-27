@@ -13,13 +13,13 @@ class StationRouter {
   async routeTo(station, connector = null) {
     const pos = geoLocation.getPosition();
     if (!pos.isLocated) {
-      ui.showToast(i18n.t('locationDenied'), 'warning', 3000);
+      ui.showToast(i18n.t('locationDenied'), 'warning', 3000, { id: 'route' });
       return;
     }
 
     const generation = ++this._generation;
     const wasActive = !!this.activeRoute;
-    ui.showToast(i18n.t('routeBuilding'), 'info', 2500);
+    ui.showToast(i18n.t('routeBuilding'), 'loading', 15000, { id: 'route' });
 
     try {
       const data = await this._fetch(pos.lat, pos.lng, station.lat, station.lng);
@@ -48,10 +48,12 @@ class StationRouter {
         duration: route.duration,
         connectorId: this.activeRoute.connectorId,
       });
-      ui.showToast(i18n.t(wasActive ? 'routeUpdated' : 'routeReady'), 'success', 2500);
+      ui.showToast(i18n.t(wasActive ? 'routeUpdated' : 'routeReady'), 'success', 2500, { id: 'route' });
     } catch (e) {
       if (generation !== this._generation) return;
-      ui.showToast(i18n.t('routeError'), 'error', 4000);
+      ui.showToast(i18n.t('routeError'), 'error', 8000, {
+        id: 'route', action: { label: i18n.t('dataRetry'), onClick: () => this.routeTo(station, connector) },
+      });
     }
   }
 
@@ -133,7 +135,7 @@ class StationRouter {
         .sort((a, b) => {
           const aTime = a.driveDuration ?? Infinity;
           const bTime = b.driveDuration ?? Infinity;
-          return aTime - bTime || a.distance - b.distance;
+          return Boolean(a.isClosed) - Boolean(b.isClosed) || aTime - bTime || a.distance - b.distance;
         });
     } finally {
       clearTimeout(timeout);
@@ -185,7 +187,7 @@ class StationRouter {
     this.activeRoute = null;
     stationMap.clearHighlight();
     ui.hideRoutePanel();
-    if (had) ui.showToast(i18n.t('routeArrived'), 'success', 5000);
+    if (had) ui.showToast(i18n.t('routeArrived'), 'success', 5000, { id: 'route' });
   }
 
   clear() {
@@ -194,7 +196,7 @@ class StationRouter {
     this.activeRoute = null;
     stationMap.clearHighlight();
     ui.hideRoutePanel();
-    if (had) ui.showToast(i18n.t('routeCleared'), 'info', 1800);
+    if (had) ui.showToast(i18n.t('routeCleared'), 'info', 1800, { id: 'route' });
   }
 
   // ---- route geometry helpers (local metre math, city-scale accurate) ----

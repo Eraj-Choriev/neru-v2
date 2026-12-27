@@ -8,26 +8,31 @@
 //  - Images / fonts: cache-first (effectively immutable).
 //  - Map tiles + API + analytics: never cached, always straight to network.
 
-const CACHE = 'nur-shell-v70';
+const CACHE = 'nur-shell-v71';
 const SHELL = [
   '/',
   '/index.html',
-  '/css/style.css?v=70',
-  '/js/i18n.js?v=70',
-  '/js/api.js?v=70',
-  '/js/parking.js?v=70',
-  '/js/geolocation.js?v=70',
-  '/js/finder.js?v=70',
-  '/js/config.js?v=70',
-  '/js/map.js?v=70',
-  '/js/ui.js?v=70',
-  '/js/notifications.js?v=70',
-  '/js/router.js?v=70',
-  '/js/analytics.js?v=70',
-  '/js/parking-session.js?v=70',
-  '/js/pwa.js?v=70',
-  '/js/glass.js?v=70',
-  '/js/app.js?v=70',
+  '/css/style.css?v=71',
+  '/css/components.css?v=71',
+  '/js/i18n.js?v=71',
+  '/js/api.js?v=71',
+  '/js/parking.js?v=71',
+  '/js/geolocation.js?v=71',
+  '/js/finder.js?v=71',
+  '/js/config.js?v=71',
+  '/js/vendor/number-flow.js?v=71',
+  '/js/toast.js?v=71',
+  '/js/drawer.js?v=71',
+  '/js/map.js?v=71',
+  '/js/ui.js?v=71',
+  '/js/notifications.js?v=71',
+  '/js/router.js?v=71',
+  '/js/analytics.js?v=71',
+  '/js/parking-session.js?v=71',
+  '/js/palette.js?v=71',
+  '/js/pwa.js?v=71',
+  '/js/glass.js?v=71',
+  '/js/app.js?v=71',
   '/logo.png',
   '/assets/icons/icon-192.png',
   '/assets/icons/icon-512.png',
@@ -82,7 +87,7 @@ self.addEventListener('fetch', (event) => {
     url.hostname.endsWith('.2gis.com') ||
     url.hostname.endsWith('.2gis.ru') ||
     url.hostname.includes('parking.dc.tj') ||
-    url.hostname.includes('allorigins.win') ||
+    (url.origin === self.location.origin && url.pathname.startsWith('/api/')) || // feed relay (vercel.json)
     url.hostname.includes('router.project-osrm.org') ||
     url.hostname.includes('cloudflareinsights.com');
 

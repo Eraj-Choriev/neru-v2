@@ -2127,169 +2127,6 @@ body.sidebar-open { overflow: hidden; }
 }
 
 /* ============================================================
-   LOADING
-   ============================================================ */
-.loading-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 2000;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: 16px;
-  padding-bottom: calc(var(--dock-clearance, 0px) + 12px);
-  background: transparent;
-  pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 260ms var(--ease-out), visibility 0s linear 260ms;
-}
-.loading-overlay.visible {
-  opacity: 1;
-  visibility: visible;
-  transition-delay: 0s;
-}
-.loading-panel {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: min(380px, calc(100vw - 32px));
-  min-height: 70px;
-  padding: 12px 16px 14px;
-  border-radius: 20px;
-  background: var(--surface-panel);
-  backdrop-filter: var(--mat-blur-thin);
-  -webkit-backdrop-filter: var(--mat-blur-thin);
-  box-shadow: var(--edge-rim), var(--rim-shadow-sm);
-  color: var(--text-1);
-  opacity: 0;
-  overflow: hidden;
-  transform: translateY(10px) scale(.985);
-  transition: opacity 220ms var(--ease-out), transform 260ms var(--ease-spring);
-}
-.loading-overlay.visible .loading-panel { opacity: 1; transform: translateY(0) scale(1); }
-.loading-spinner {
-  flex: 0 0 20px;
-  width: 20px;
-  height: 20px;
-  border: 2px solid rgba(8, 123, 87, .18);
-  border-top-color: var(--volt-700);
-  border-radius: 50%;
-  animation: loadingSpin 850ms linear infinite;
-}
-.loading-copy { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 2px; }
-.loading-title {
-  overflow: hidden;
-  color: var(--text-1);
-  font: 650 14px/1.3 var(--f-body);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.loading-detail {
-  overflow: hidden;
-  color: var(--text-2);
-  font: 400 12px/1.35 var(--f-body);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.loading-progress {
-  position: absolute;
-  right: 16px;
-  bottom: 7px;
-  left: 16px;
-  height: 2px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: rgba(8, 123, 87, .10);
-}
-.loading-progress > span {
-  display: block;
-  width: 32%;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--volt-700);
-  animation: loadingSweep 1.5s var(--ease-io) infinite;
-}
-@keyframes loadingSpin { to { transform: rotate(360deg); } }
-@keyframes loadingSweep {
-  from { transform: translateX(-110%); }
-  to { transform: translateX(330%); }
-}
-.loading-overlay:not(.visible) .loading-spinner,
-.loading-overlay:not(.visible) .loading-progress > span { animation-play-state: paused; }
-@media (max-width: 360px) {
-  .loading-panel { gap: 10px; min-height: 66px; padding-right: 13px; padding-left: 13px; }
-  .loading-title { font-size: 13px; }
-  .loading-detail { font-size: 11px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .loading-overlay, .loading-panel { transition-duration: 1ms; transition-delay: 0s; }
-  .loading-spinner { animation: none; }
-  .loading-progress > span { display: none; }
-}
-
-/* ============================================================
-   TOAST
-   ============================================================ */
-.toast {
-  position: fixed;
-  bottom: 100px;
-  left: 50%;
-  z-index: 3000;
-  transform: translateX(-50%) translateY(24px);
-  padding: 12px 20px;
-  border-radius: var(--r-pill);
-  font-family: var(--f-body);
-  font-size: 13px;
-  font-weight: 600;
-  max-width: 92vw;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  box-shadow: var(--sh-2);
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--t-base) var(--ease-out),
-    visibility var(--t-base),
-    transform 420ms var(--ease-spring);
-}
-
-.toast-visible {
-  opacity: 1;
-  visibility: visible;
-  transform: translateX(-50%) translateY(0);
-}
-
-.toast-success {
-  background: linear-gradient(160deg, var(--volt-400), var(--volt-700));
-  color: var(--ink-900);
-  box-shadow: 0 14px 32px -10px var(--volt-glow), inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
-
-.toast-error {
-  background: linear-gradient(160deg, var(--coral-400), var(--coral-500));
-  color: #2a0910;
-  box-shadow: 0 14px 32px -10px rgba(255, 107, 107, 0.4);
-}
-
-.toast-warning {
-  background: linear-gradient(160deg, var(--amber-400), var(--amber-500));
-  color: var(--ink-900);
-  box-shadow: 0 14px 32px -10px rgba(255, 211, 122, 0.4);
-}
-
-/* Neutral messages ("Notifications off") carry no state, so instead of a
-   colour they invert against the theme — bright on dark, dark on light.
-   That keeps them the most legible thing on screen for their two seconds. */
-.toast-info {
-  background: #f2f5fa;
-  color: #0b1220;
-  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.8);
-}
-
-/* ============================================================
    IN-APP NOTIFICATION CARDS
    ============================================================ */
 
@@ -3183,17 +3020,8 @@ body.sidebar-open { overflow: hidden; }
 :root[data-theme="light"] .marker-inner svg,
 :root[data-theme="light"] .cluster-inner,
 :root[data-theme="light"] .orb-core,
-:root[data-theme="light"] .toast-success,
-:root[data-theme="light"] .toast-warning,
 :root[data-theme="light"] .segmented[data-indicator-tone="volt"] .seg-btn.is-active {
   color: #07190f;
-}
-
-/* Neutral toast flips with the theme */
-:root[data-theme="light"] .toast-info {
-  background: #10151f;
-  color: #f2f5fa;
-  box-shadow: 0 16px 40px -12px rgba(13, 18, 32, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 /* On light the vignette is barely there to begin with — same treatment. */
@@ -3254,10 +3082,6 @@ body.sidebar-open { overflow: hidden; }
 :root[data-theme="light"] .leaflet-control-zoom a { color: var(--text-2) !important; }
 :root[data-theme="light"] .leaflet-control-zoom a:hover { background: #ffffff !important; }
 
-/* Toast error keeps light text since background is red; just ensure good contrast */
-:root[data-theme="light"] .toast-error {
-  color: #ffffff;
-}
 
 
 /* ---- Light mode: chip pills ---- */
@@ -3931,7 +3755,7 @@ body.sidebar-open { overflow: hidden; }
   position: fixed;
   inset: 0;
   height: 100dvh;                /* short in-app browsers (Telegram) size correctly */
-  z-index: 2200;                 /* above loading-overlay (2000) */
+  z-index: 2200;                 
   display: flex;
   justify-content: center;
   overflow-y: auto;              /* if the card is taller than a short screen, scroll */
@@ -5062,15 +4886,6 @@ body.sidebar-open .install-btn {
   margin-right: 2px;
 }
 
-/* Toasts sit just above the running session card instead of on top of its
-   buttons — the card is persistent, the toast is not. */
-.pk-session.is-active ~ .toast { bottom: 236px; }
-.route-panel.is-active ~ .pk-session.is-active ~ .toast { bottom: 306px; }
-@media (max-width: 560px) {
-  .pk-session.is-active ~ .toast { bottom: 272px; }
-  .route-panel.is-active ~ .pk-session.is-active ~ .toast { bottom: 342px; }
-}
-
 /* ============================================================
    GLASS PASS — every control becomes a lens, not a chip
    ------------------------------------------------------------
@@ -5181,9 +4996,7 @@ body[data-mode="parking"] .stat-accent {
   color: var(--cyan-400);
   text-shadow: 0 0 12px rgba(74, 208, 255, 0.4);
 }
-body[data-mode="parking"] .stat-busy,
 body[data-mode="parking"] .stat-live-dot { background: var(--cyan-400); }
-:root[data-theme="light"] body[data-mode="parking"] .stat-accent,
 
 /* The find button hunts bays, not chargers, while parking is showing */
 body[data-mode="parking"] .fab {
@@ -5197,35 +5010,6 @@ body[data-mode="parking"] .fab:hover {
 }
 body[data-mode="parking"] .fab-bolt { background: rgba(74, 208, 255, 0.22); }
 :root[data-theme="light"] body[data-mode="parking"] .fab { color: var(--cyan-500); }
-
-/* ---- Toasts: heavy blur is what makes glass legible over a busy map ---- */
-.toast {
-  backdrop-filter: var(--mat-blur-thick);
-  -webkit-backdrop-filter: var(--mat-blur-thick);
-}
-.toast-success {
-  background: var(--tint-volt-hover);
-  color: var(--volt-400);
-  box-shadow: var(--edge-glass-lit), 0 16px 40px -16px var(--volt-glow);
-}
-.toast-error {
-  background: var(--tint-coral);
-  color: var(--coral-400);
-  box-shadow: var(--edge-glass-lit), 0 16px 40px -16px rgba(255, 107, 107, 0.45);
-}
-.toast-warning {
-  background: rgba(255, 182, 72, 0.22);
-  color: var(--amber-400);
-  box-shadow: var(--edge-glass-lit), 0 16px 40px -16px rgba(255, 182, 72, 0.45);
-}
-.toast-info {
-  background: var(--mat-thick);
-  color: var(--text-1);
-  box-shadow: var(--edge-glass-lit), 0 16px 40px -16px rgba(0, 0, 0, 0.6);
-}
-:root[data-theme="light"] .toast-success { color: var(--volt-700); }
-:root[data-theme="light"] .toast-error   { color: var(--coral-500); }
-:root[data-theme="light"] .toast-warning { color: var(--amber-500); }
 
 /* ---- Buttons inside blurred parents ---- */
 .btn { border: none; }
@@ -5293,10 +5077,7 @@ body[data-mode="parking"] .fab-bolt { background: rgba(74, 208, 255, 0.22); }
 :root[data-theme="light"] .install-btn,
 :root[data-theme="light"] .btn-primary,
 :root[data-theme="light"] body[data-mode="parking"] .fab,
-:root[data-theme="light"] .popup-content--parking .btn-primary,
-:root[data-theme="light"] .toast-success,
-:root[data-theme="light"] .toast-warning,
-:root[data-theme="light"] .toast-error {
+:root[data-theme="light"] .popup-content--parking .btn-primary {
   color: var(--text-1);
 }
 :root[data-theme="light"] .fab-bolt { background: rgba(255, 255, 255, 0.55); }
@@ -5363,14 +5144,12 @@ body[data-mode="parking"] .fab-bolt { background: rgba(74, 208, 255, 0.22); }
   .sidebar { padding-bottom: calc(var(--tabbar-gap) + 8px); }
   .route-panel { bottom: calc(var(--tabbar-gap) + 10px); }
   .pk-session { bottom: calc(var(--tabbar-gap) + 10px); }
-  .toast { bottom: calc(var(--tabbar-gap) + 14px); }
 
   /* Both open at once: the parking card stacks on top of the route panel,
      measured from the bar rather than from a fixed 160px that predates it. */
   .route-panel.is-active ~ .pk-session.is-active {
     bottom: calc(var(--tabbar-gap) + 78px);
   }
-  .route-panel.is-active ~ .toast { bottom: calc(var(--tabbar-gap) + 82px); }
 
   /* Popups open above the bar, never behind it */
   .leaflet-popup { margin-bottom: 8px; }
@@ -7081,7 +6860,7 @@ body[data-mode="parking"] {
   .tabbar-dock .tabbar { height: var(--dock-height); }
   .loc-btn { bottom: var(--dock-clearance); left: max(16px, env(safe-area-inset-left)); }
   .nur-map-zoom { bottom: var(--dock-clearance); }
-  .route-panel, .pk-session, .toast { bottom: var(--dock-clearance); }
+  .route-panel, .pk-session { bottom: var(--dock-clearance); }
   .header { grid-template-columns: auto 1fr; gap: 8px; }
   .header-right { grid-column: 2; }
   .header-left { min-width: 0; }
@@ -7370,9 +7149,13 @@ body[data-mode="parking"] {
   z-index: 1;
   width: 43px;
   height: 43px;
-  box-shadow: inset 0 0 0 3px #fff, 0 4px 14px rgba(13, 18, 32, 0.26);
+  /* The very icon of the cluster under it (js/map.js _groupIcon). */
+  background: var(--hub-icon) center / 100% 100% no-repeat;
+  color: var(--text-1);
+  box-shadow: 0 4px 14px rgba(13, 18, 32, 0.26);
   font-size: 14px;
 }
+.nur-spider-hub.is-parking { color: #fff; }
 @media (hover: hover) and (pointer: fine) {
   .nur-spider-marker:hover,
   .nur-spider-hub:hover { filter: brightness(1.1); }
@@ -8155,9 +7938,6 @@ button.pk-hist-main:focus-visible { outline: 2px solid var(--cyan-500); outline-
 @media (max-width: 768px), (max-width: 1024px) and (max-height: 500px) {
   :root[data-theme] body.lg .an-modal .an-card { max-height: min(100%, 78dvh); }
 }
-/* A toast raised while a sheet is open sits on the sheet, not behind its
-   glass (where it read as a dark smudge through the frost). */
-body.an-open .toast { z-index: 5300; }
 
 /* Desktop: a centred dialog, not a drawer (the responsive pattern: sheet on
    the phone, dialog where there is room). Same glass, same transform-only

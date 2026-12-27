@@ -23,18 +23,23 @@ npx serve .
 # Pass the files, not the directory — `node --test tests/` fails to resolve.
 node --test tests/*.cjs
 
+# Check every external service (feeds, 2GIS key and its expiry, SRI, OSRM).
+# Behind a proxy prefix it with NODE_USE_ENV_PROXY=1. --update-catalog also folds
+# the live station list into data/station-catalog.json.
+node scripts/healthcheck.mjs
+
 # Run a single test by name
 node --test --test-name-pattern="latest destination wins" tests/regression.cjs
 ```
 
-The only build step is `scripts/build-config.mjs` (see *Secrets & config* below); there is no bundler and no lint configuration. Tests (`tests/*.cjs`) load the browser scripts into a `node:vm` context with hand-rolled stubs (`fetch`, `mapgl`, `i18n`, DOM fragments) — there is no jsdom. `tests/regression.cjs` covers API/router/schedule/SW invariants; `tests/mapgl.cjs` covers `js/map.js` against a fake `mapgl`; `tests/parking.cjs` covers the parking meter (paid-window billing, geofence entry/exit, history) with a fake clock. One regression test asserts every local `js/`/`css/` URL in `index.html` appears in `sw.js`'s `SHELL`.
+The only build step is `scripts/build-config.mjs` (see *Secrets & config* below); there is no bundler and no lint configuration. Tests (`tests/*.cjs`) load the browser scripts into a `node:vm` context with hand-rolled stubs (`fetch`, `mapgl`, `i18n`, DOM fragments) — there is no jsdom. `tests/regression.cjs` covers API/router/schedule/SW invariants; `tests/mapgl.cjs` covers `js/map.js` against a fake `mapgl`; `tests/parking.cjs` covers the parking meter (paid-window billing, geofence entry/exit, history) with a fake clock; `tests/network.cjs` covers the station catalogue, sites, opening hours, search, the drawer's release rules, matching cache versions and translation completeness. One regression test asserts every local `js/`/`css/` URL in `index.html` appears in `sw.js`'s `SHELL`.
 
 ## Architecture
 
 All modules are loaded as plain `<script>` tags at the bottom of `index.html`. **Load order matters** — each module depends on the ones before it. The 2GIS MapGL loader and `@2gis/mapgl-clusterer` load from CDN just before `map-config.js`:
 
 ```
-i18n → api → parking → geolocation → finder → [2GIS mapgl + clusterer] → config → map → ui → notifications → router → analytics → parking-session → pwa → glass → app
+i18n → api → parking → geolocation → finder → [2GIS mapgl + clusterer] → config → vendor/number-flow → toast → drawer → map → ui → notifications → router → analytics → parking-session → palette → pwa → glass → app
 ```
 
 Each module exposes a global singleton:
@@ -42,12 +47,16 @@ Each module exposes a global singleton:
 | File | Singleton | Responsibility |
 |------|-----------|----------------|
 | `js/i18n.js` | `i18n` | TJ/RU/EN translations; `data-i18n` DOM attribute updates |
-| `js/api.js` | `stationAPI` | Charger feed from `api.parking.dc.tj` — direct fetch and CORS proxy are **raced** (`Promise.any`), losers aborted; concurrent callers share one in-flight promise; on failure keeps the last good snapshot and `lastFetch`. Station normalization; also exports `chargingEta()` |
+| `js/api.js` | `stationAPI` | Charger feed from `api.parking.dc.tj`. `fetchFeed()` asks the API directly and **hedges** with the same-origin relay `/api/feed/power` (a `vercel.json` rewrite; it exists only on Vercel, 404 locally) when the direct request fails or is silent for 4 s — one request per refresh while the API is healthy. Concurrent callers share one in-flight promise; on failure keeps the last good snapshot and `lastFetch`. Station normalization, `assignSites()`, `StationCatalog` (see *Switched-off stations*); also exports `chargingEta()` |
 | `js/parking.js` | `parkingAPI` | Paid-parking zones (`getMarkerParking`). Fetched once, cached 24h in `localStorage` (`nur-parking-v2`) — not part of the 30s refresh. Region names and totals come from all API rows' `city` values; the parking sheet shows zone, space and accessible-space counts, notes rows without map geometry, and filters the map by region. Holds the `PARKING` constants (tariff, free minutes, fine indicator, SMS/support numbers) that timer, popups and rules sheet all share |
 | `js/geolocation.js` | `geoLocation` | Browser geolocation wrapper; Haversine distance helpers (`GeoLocation.distanceBetween`, `GeoLocation.formatDistance`) |
-| `js/finder.js` | `stationFinder` | Nearby recommendations from connectors whose live status is exactly `Available`; picks a stable API connector ID and ranks candidates by distance before optional road-time refinement |
+| `js/finder.js` | `stationFinder` | Nearby recommendations from connectors whose live status is exactly `Available`; one row per **site** (its best unit), sites closed by schedule last, then distance, before optional road-time refinement |
 | `js/config.js` | `window.NUR_MAP_CONFIG`, `window.NUR_ANALYTICS_TOKEN` | **Generated** by `scripts/build-config.mjs`: 2GIS key + default center, Cloudflare beacon token. Temporarily **committed** (see *Secrets & config*); never hand-edit it |
 | `js/map.js` | `stationMap` | 2GIS MapGL map: two clusterers (stations / parking), parking strips as polylines, the group "spider", cards, route line (`drawOSRMRoute`) |
+| `js/vendor/number-flow.js` | `<number-flow>` | NumberFlow 0.6.2 web component, vendored as is. Every live number goes through `ui.setNumber(el, value, suffix)` |
+| `js/toast.js` | `toaster` | Port of Sonner 2.0.8: the only toast stack. Call it through `ui.showToast(message, type, duration, { id, description, action })`; a repeated `id` updates the toast in place (`route`, `loading`) |
+| `js/drawer.js` | `Drawer` | Port of Vaul 1.1.2: the drag behind every bottom sheet and the docked station card. `Drawer.decide()` is the pure release rule; the current stop is published as `--snap-y` |
+| `js/palette.js` | `commandPalette` | Port of cmdk 1.1.1: search over stations, parking streets, regions and actions (Ctrl/⌘ K, `/`, the search button, the "offline" chip). `foldText()` folds Tajik, Russian and Latin spellings into one alphabet; `commandScore()` matches cmdk's scoring |
 | `js/glass.js` | `liquidGlass` | Edge refraction for the glass chrome (port of Glisse, MIT): draws a displacement map per `[data-glass]` element and sets `--glass-refract: url(#…)`. Chromium only; elsewhere it does nothing and the CSS blur stands alone. `app.init()` calls `liquidGlass.attach()` after the map exists |
 | `js/ui.js` | `ui` | Sidebar, filter segmented controls, stats bar (`setStatsMode('ev'\|'parking')`), toast, route panel, lens indicator (`moveIndicator`); also exports `parseSchedule()` and `walkingEta()` |
 | `js/notifications.js` | `stationNotifications` | Web Notifications API; fires on busy→free transitions within radius |
@@ -58,6 +67,14 @@ Each module exposes a global singleton:
 | `js/app.js` | `app` | Boot controller; wires all modules together; location consent gate (`neru-loc-consent`) and nearby recommendations after location is obtained; 30s station auto-refresh (also on `visibilitychange`/`online`); freshness-checked connector selection and GPS-accuracy-aware live re-route |
 
 **Coordinates:** the app uses `[lat, lng]` everywhere internally; `js/map.js` converts to MapGL's `[lng, lat]` at the SDK boundary. Keep that conversion in one place.
+
+**Switched-off stations.** During power cuts the operator does not mark a station: it drops the record from the feed. `StationCatalog` remembers every station ever seen (`localStorage` `nur-station-catalog-v1` on top of the committed seed `data/station-catalog.json`, dropped after 120 days) and `_annotate()` publishes the missing ones as `offlineStations` with `isOffline: true`. `getStations()` stays strictly live — finder, analytics and notifications must never see a remembered station; only the map and search use `getMapStations()`. The UI says "not on the operator's list, last seen …" and never guesses the reason. Refresh the seed with `node scripts/healthcheck.mjs --update-catalog` while the network is whole.
+
+**Opening hours.** The feed keeps saying `Available` after closing time. `isClosed` = outside `work_schedule` **and** no car charging anywhere on the site (a charging car proves it open). Closed stations are ranked last, are not notified about and do not count as free (`getStats().openFree`).
+
+**Pins and clusters** (`_stationIcon`, `_ringIcon` in `js/map.js`): a cluster is a donut whose slices are the states of its stations — free, busy, closed, offline — so one free plug never paints a whole site green. The selection halo is an SVG `mapgl.Marker` (`_ring`); do not use `mapgl.CircleMarker` (it reads `radius` as a diameter and ignores fill alpha). Layers: route line 1, halo 2, pins 3.
+
+**Covered map** (`_covered()`): the header, results and docked card hide part of the map, so `flyTo` takes insets and centres on what is left.
 
 **Station spider** (`_openGroup` / `_spiderLayout` / `_closeSpider` in `js/map.js`): tapping a cluster of ≤20 opens its stations as a web around it. The hub is drawn exactly over the WebGL cluster — use the clusterer's own `cluster.clusters.get(id).coordinates`, never the tap's `lngLat` — at the same 43px size and colour, so the two read as one circle. If the web would not fit between the header and the dock the **map pans** and the web opens on `moveend`; the hub is never shifted off its cluster (that was the "two circles" bug). Layout: one ring up to ~14, two rings when that is ≥10px smaller, ring capacity by chord (not arc), markers 36→32→28px as space requires. Motion is WAAPI transform/opacity only.
 
@@ -76,18 +93,19 @@ Each module exposes a global singleton:
 ## Key Data Flow
 
 1. `app.init()` → `ui.init()`, `stationMap.init('map')`, then `loadParking()` (fire-and-forget) and `await loadStations()` — the two feeds are independent so a slow charger API never delays parking.
-2. `stationAPI.fetchStations()` hits `https://api.parking.dc.tj/api/v1/getMarkerPower`, racing direct vs. `api.allorigins.win`.
+2. `stationAPI.fetchStations()` hits `https://api.parking.dc.tj/api/v1/getMarkerPower`, with the same-origin relay as a hedge. `stationAPI.loadCatalog()` adds the seed in parallel.
 3. Raw response is normalized via `stationAPI.normalizeStation()` (invalid coordinates → `null`, dropped).
 4. `stationMap.renderStations()` loads markers into the 2GIS clusterer; identical snapshots skip the reload.
 5. "Find Nearest" dispatches `findNearest` → `app.handleFindNearest()` → obtains a current fix and starts the location watch → `stationFinder.findNearestStations()` (exactly `Available` connectors, shortest distance first) → `ui.openSidebar()`. A single OSRM Table request may refine that shortlist by drive duration; distance order remains the fallback.
-6. Inter-module events (`window.dispatchEvent(new CustomEvent(...))`): `findNearest`, `filterChanged`, `langchange`, `mapStatus`, `stationsLoaded`, `stationsError`, `parkingLoaded`, `parkingError`, `parkingRulesRequest`, `parkingStartRequest`, `routeRequest`, `popupClosed`.
+6. Inter-module events (`window.dispatchEvent(new CustomEvent(...))`): `findNearest`, `filterChanged`, `langchange`, `mapStatus`, `stationsLoaded`, `stationsError`, `parkingLoaded`, `parkingError`, `parkingRulesRequest`, `parkingStartRequest`, `parkingRegionRequest`, `routeRequest`, `popupClosed`.
 7. A route request (`app.handleRouteRequest`) refreshes an aging status snapshot, confirms the chosen connector is still `Available` (or picks another free connector), obtains a fresh location if needed, and **always starts live tracking** before routing. The route panel names the connector ID. The API contains station coordinates only, so the road route ends at the station pin, not an individual socket.
-8. Stations auto-refresh every 30s (`REFRESH_MS`, `js/app.js`). While a route is active, stale GPS fixes are ignored; arrival and off-route detection require two accurate fixes. `app` re-routes after confirmed drift with a 12s minimum, with a 45s safety refresh; route progress is projected locally between requests.
+8. Every snapshot goes through `app.renderNetwork()`. If the active route's station went offline, closed or lost its last free connector, `app.checkRouteTarget()` says so once with a "find another" action.
+9. Stations auto-refresh every 30s (`REFRESH_MS`, `js/app.js`). While a route is active, stale GPS fixes are ignored; arrival and off-route detection require two accurate fixes. `app` re-routes after confirmed drift with a 12s minimum, with a 45s safety refresh; route progress is projected locally between requests.
 
 ## PWA & Deployment
 
 - **Cache-busting:** every local CSS/JS URL in `index.html` carries `?v=N`, and `sw.js` has a matching `CACHE = 'nur-shell-vN'` and the same `?v=N` URLs in `SHELL`. When shipping a change to CSS/JS, bump the version in **all three places together** (the regression test catches a missing `SHELL` entry, not a mismatched number).
-- `sw.js` — HTML/CSS/JS are **network-first** with cache fallback (cache-first served stale CSS against fresh HTML on mobile); images/fonts cache-first. **Network-only** for 2GIS domains, `parking.dc.tj`, `allorigins.win`, `router.project-osrm.org` and `cloudflareinsights.com`. Also handles `notificationclick` (needed for installed Android PWAs). When editing the module list, keep `SHELL` in sync with the `<script>` tags in `index.html`.
+- `sw.js` — HTML/CSS/JS are **network-first** with cache fallback (cache-first served stale CSS against fresh HTML on mobile); images/fonts cache-first. **Network-only** for 2GIS domains, `parking.dc.tj`, same-origin `/api/`, `router.project-osrm.org` and `cloudflareinsights.com`. Also handles `notificationclick` (needed for installed Android PWAs). When editing the module list, keep `SHELL` in sync with the `<script>` tags in `index.html`.
 - `manifest.webmanifest` — standalone, portrait, `logo.png` icons, `lang: tj`, theme/background `#05070d`.
 - `vercel.json` — deploy config: `cleanUrls`, security headers (HSTS, `X-Frame-Options: DENY`, `nosniff`, geolocation-only `Permissions-Policy`), and per-path `Cache-Control` tiers. **CSS and JS must stay `max-age=0, must-revalidate`**: their filenames are not fingerprinted, so any real max-age lets a browser pair week-old CSS/JS with fresh HTML — the service worker cannot help, since its own `fetch()` also goes through the HTTP cache. Revalidation is a cheap 304 thanks to ETags. Only images/fonts carry a long `immutable` cache.
 
@@ -107,6 +125,8 @@ After normalization, every station has:
 - `capacityWatts` (parsed int), `capacity` (display string e.g. `"120kW"`)
 - `tariff`, `tariffUnit`, `schedule`, `zoneName`
 - Connector `status` has **three** values in the feed: `Available`, `Charging`, `Start charging` — hence `isAvailable` / `isCharging` / `isStarting`. Treating `Start charging` as plain "occupied" hides the longest wait.
+- `siteKey`, `siteName`, `unit` — units of one forecourt ("<site> №3", within 250 m) share a `siteKey`
+- `isOffline`, `lastSeen` — remembered but absent from the current feed; `isClosed` — outside working hours (see *Architecture*)
 - `connector_capacity` is reported as e.g. `"120W"` but the value is **kilowatts**; use `capacityKw` and render it with the `kwUnit` key. `capacityWatts` is a legacy alias holding the same kW number.
 - The "fast" filter uses `capacityKw >= 100`, because the feed also carries 118/122/123 kW units that belong with the 120s.
 
@@ -126,7 +146,7 @@ After normalization, every station has:
 
 ## Docs
 
-`docs/` holds dated design and engineering notes (excluded from Vercel deploys via `.vercelignore`). Most useful before touching related code: `review-2026-11-05.md` (latest security/performance audit and open items), `map-provider.md` (2GIS integration decisions), `api-audit-2026-10-28.md` + `api-baseline-*.json` (feed quirks), `liquid-glass.md` (the Glisse port: what was taken, what was not, and why), `DESIGN.md` (native-app design brief for Stitch — deliberately differs from the web house style). The rest (`native-stack.md`, `screens.md`, `stitch-workflow.md`, `banners.md`, `design/`) concern the planned native app and marketing, not this web code.
+`docs/` holds dated design and engineering notes (excluded from Vercel deploys via `.vercelignore`). Most useful before touching related code: `audit-2026-12-27.md` (latest UI, data and services audit with open items), `review-2026-11-05.md` (previous security/performance audit), `map-provider.md` (2GIS integration decisions), `api-audit-2026-10-28.md` + `api-baseline-*.json` (feed quirks), `liquid-glass.md` (the Glisse port: what was taken, what was not, and why), `DESIGN.md` (native-app design brief for Stitch — deliberately differs from the web house style). The rest (`native-stack.md`, `screens.md`, `stitch-workflow.md`, `banners.md`, `design/`) concern the planned native app and marketing, not this web code.
 
 `AGENTS.md` is a copy of this file for other coding agents; keep the two in sync.
 
@@ -201,6 +221,10 @@ Top and bottom chrome must read as one material: the header has no band or fade 
 The rest of the old nav cascade is overridden, not deleted: when changing the
 chrome, edit this block. Its selectors start with `:root[data-theme] body.lg`
 so they outrank the earlier passes (some reach `(1,5,0)`).
+
+**Component styles** live in `css/components.css`, loaded after `style.css`: toasts, search, numbers, offline chip, docked card, results sheet and the phone layout. Extend that file rather than the old cascade. `--tools-top` is where the row under the header starts, `--toaster-h` the height the phone toast stack occupies.
+
+**React component libraries are ported, not installed.** The house rule is Sonner for toasts, Vaul for bottom sheets, cmdk for search, NumberFlow for changing numbers. The first three are React-only, and this app has no React and no build, so their behaviour is ported (MIT, credited in `js/vendor/LICENSES.txt`) and drawn with the app's own glass tokens. Reuse `ui.showToast`, `Drawer`, `commandPalette` and `ui.setNumber`; never add a second toast, sheet, search or counter.
 
 **Selection is a lens.** The tab bar (`.tabbar-lens`) and every segmented
 control (`.seg-indicator`) share one moving piece of glass: a positioner

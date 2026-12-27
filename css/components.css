@@ -1,0 +1,551 @@
+/* ============================================================
+   NŪR — components after the approved UI libraries
+   ------------------------------------------------------------
+   Toasts (Sonner), bottom sheets (Vaul), command menu (cmdk) and numbers
+   (NumberFlow), in this app's own material: every colour, radius, blur and
+   spring below is a token from css/style.css. Loaded after it. The matching
+   scripts: js/toast.js, js/drawer.js, js/palette.js, js/vendor/.
+   ============================================================ */
+
+:root {
+  /* Vaul's curve: leaves fast, lands softly. Sheets only. */
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  /* The row of controls under the header (phones) or beside the HUD. */
+  --tools-top: calc(var(--header-total-h) + 14px);
+  --toaster-h: 0px; /* set by js/toast.js on phones */
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ============================================================
+   NUMBERS — NumberFlow
+   ============================================================ */
+number-flow {
+  --number-flow-mask-height: 0.18em;
+  --number-flow-char-height: 1em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+number-flow[hidden] { display: none; }
+
+/* ============================================================
+   TOASTS — Sonner's stack
+   ============================================================ */
+.toaster {
+  --width: 356px;
+  --gap: 14px;
+  --lift: -1; /* the stack grows upwards from the bottom edge */
+  position: fixed;
+  z-index: 3000;
+  left: 50%;
+  bottom: calc(92px + var(--safe-bottom));
+  width: min(var(--width), calc(100vw - 32px));
+  height: var(--front-h, 0);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  transform: translateX(-50%);
+  transition: height 400ms ease;
+  pointer-events: none;
+}
+.toaster[data-side='top'] {
+  --lift: 1;
+  top: calc(var(--tools-top) + 52px);
+  bottom: auto;
+}
+/* A sheet is open: the message belongs on it, not behind its glass. */
+body.an-open .toaster { z-index: 5300; }
+
+.toast {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border-radius: 20px;
+  /* A solid pane on purpose: it fades and scales, and a blurred one would
+     flash as Safari drops backdrop-filter during an opacity animation. */
+  background: var(--surface-panel);
+  box-shadow: var(--edge-rim), var(--rim-shadow-sm);
+  color: var(--text-1);
+  font: 500 14px/1.35 var(--f-body);
+  opacity: 0;
+  transform: translateY(calc(var(--lift) * -100%));
+  transition: transform 400ms ease, opacity 400ms ease, height 400ms ease;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: auto;
+}
+[data-side='top'] > .toast { top: 0; bottom: auto; }
+.toast[data-mounted] { opacity: 1; transform: translateY(0); }
+
+/* Behind the front one: same height, 5% smaller per step, peeking by a gap. */
+[data-expanded='false'] > .toast[data-front='false'] {
+  height: var(--front-h);
+  overflow: hidden;
+  transform: translateY(calc(var(--lift) * var(--gap) * var(--i))) scale(calc(1 - var(--i) * 0.05));
+}
+[data-expanded='false'] > .toast[data-front='false'] > * { opacity: 0; }
+.toast > * { transition: opacity 400ms ease; }
+.toast[data-visible='false'] { opacity: 0; pointer-events: none; }
+[data-expanded='true'] > .toast[data-mounted] {
+  height: var(--h);
+  transform: translateY(calc(var(--lift) * var(--offset)));
+}
+/* Keeps the stack open while the pointer crosses the gaps. */
+[data-expanded='true'] > .toast::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: calc(var(--gap) + 1px);
+}
+
+.toast.toast[data-removed] {
+  opacity: 0;
+  transform: translateY(calc(var(--lift) * -100%));
+  transition-duration: 200ms;
+  pointer-events: none;
+}
+.toast[data-swiping] {
+  transform: translate(var(--swipe-x, 0), var(--swipe-y, 0)) !important;
+  transition: none;
+}
+.toast[data-swipe-out='left']  { transform: translateX(-110%) !important; transition: transform 200ms ease-out, opacity 200ms ease-out; }
+.toast[data-swipe-out='right'] { transform: translateX(110%) !important; transition: transform 200ms ease-out, opacity 200ms ease-out; }
+.toast[data-swipe-out='edge']  { transform: translateY(calc(var(--lift) * -110%)) !important; transition: transform 200ms ease-out, opacity 200ms ease-out; }
+
+.toast-icon { display: grid; flex: none; place-items: center; width: 20px; height: 20px; color: var(--text-2); }
+.toast-icon svg { width: 20px; height: 20px; }
+.toast[data-type='success'] .toast-icon { color: #15834b; }
+.toast[data-type='warning'] .toast-icon { color: #ad750c; }
+.toast[data-type='error'] .toast-icon { color: #c44343; }
+.toast-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.toast-title { overflow-wrap: anywhere; font-weight: 600; }
+.toast-desc { color: var(--text-2); font-size: 13px; }
+.toast-desc:empty { display: none; }
+.toast-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--glass-selection);
+  border-top-color: var(--glass-accent);
+  border-radius: 50%;
+  animation: toastSpin 850ms linear infinite;
+}
+@keyframes toastSpin { to { transform: rotate(360deg); } }
+.toast-action {
+  flex: none;
+  min-height: 44px;
+  margin: -8px -8px -8px 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--glass-selection);
+  color: var(--text-1);
+  font: 600 13px/1 var(--f-body);
+  cursor: pointer;
+}
+.toast-action:hover { background: var(--glass-track); }
+.toast-action:active { opacity: 0.7; }
+.toast-action:focus-visible { outline: 2px solid var(--glass-accent); outline-offset: -2px; }
+
+/* Desktop: clear of the panels that live at the bottom centre. */
+body:has(.route-panel.is-active) .toaster[data-side='bottom'] { bottom: calc(164px + var(--safe-bottom)); }
+body:has(.pk-session.is-active) .toaster[data-side='bottom'] { bottom: calc(272px + var(--safe-bottom)); }
+body:has(.route-panel.is-active):has(.pk-session.is-active) .toaster[data-side='bottom'] { bottom: calc(342px + var(--safe-bottom)); }
+
+/* ============================================================
+   SEARCH TRIGGER AND FILTER COUNTS
+   ============================================================ */
+:root[data-theme] body.lg .search-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: none;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: 22px;
+  color: var(--glass-ink);
+  font: 500 14px/1 var(--f-body);
+  cursor: pointer;
+  transition: scale var(--spring-press-ms) var(--spring-press), background-color 200ms ease;
+}
+:root[data-theme] body.lg .search-trigger:hover { background: var(--glass-fill-pressed); }
+:root[data-theme] body.lg .search-trigger:active { scale: 1.06; background: var(--glass-fill-pressed); }
+.search-trigger:focus-visible { outline: 2px solid var(--glass-accent); outline-offset: 2px; }
+.search-trigger-label { color: var(--glass-ink-2); }
+.search-trigger kbd, .cmd-foot kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--glass-selection);
+  color: var(--glass-ink-2);
+  font: 600 11px/1 var(--f-body);
+}
+@media (max-width: 1279px) {
+  .search-trigger-label, .search-trigger kbd { display: none; }
+}
+@media (hover: none) { .search-trigger kbd { display: none; } }
+
+.header-center { gap: 8px; }
+.seg-count {
+  margin-left: 6px;
+  color: var(--glass-ink-2);
+  font-size: 0.86em;
+  font-weight: 500;
+}
+:root[data-theme] body.lg .header #filter-seg .seg-btn { display: inline-flex; align-items: center; justify-content: center; }
+@media (min-width: 769px) and (max-width: 1099px) { .seg-count { display: none; } }
+
+/* ============================================================
+   NOT IN THE NETWORK — the stations the feed leaves out
+   ============================================================ */
+.offline-chip {
+  position: fixed;
+  z-index: 500;
+  top: calc(var(--tools-top) + 48px);
+  left: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--surface-panel);
+  box-shadow: var(--edge-rim), var(--rim-shadow-sm);
+  color: var(--text-2);
+  font: 600 12px/1 var(--f-body);
+  cursor: pointer;
+}
+.offline-chip::before { content: ''; position: absolute; inset: -6px 0; } /* 44px to tap */
+.offline-chip[hidden], body[data-mode='parking'] .offline-chip { display: none; }
+.offline-chip:hover { color: var(--text-1); }
+.offline-chip:active { opacity: 0.7; }
+.offline-chip:focus-visible { outline: 2px solid var(--glass-accent); outline-offset: 2px; }
+
+/* ============================================================
+   COMMAND MENU — cmdk in the app's sheet, hung from the top
+   ============================================================ */
+:root[data-theme] body.lg .cmd-modal {
+  justify-content: flex-start;
+  bottom: auto;
+  height: var(--vvh, 100dvh);
+  padding: calc(8px + var(--safe-top)) 8px 8px;
+}
+/* Covers the header on a phone; the keyboard covers the tab bar anyway. */
+:root[data-theme] body.lg .cmd-modal::before { bottom: calc(var(--vvh, 100dvh) - 100lvh); }
+:root[data-theme] body.lg .cmd-modal .cmd-card {
+  width: min(640px, 100%);
+  max-height: 100%;
+  border-radius: 28px;
+  background: var(--surface-panel); /* a long list to read: opacity over blur */
+  -webkit-backdrop-filter: var(--mat-blur-thin);
+  backdrop-filter: var(--mat-blur-thin);
+  transform: translate3d(0, calc(-100% - 48px), 0);
+}
+:root[data-theme] body.lg .cmd-modal.is-open .cmd-card { transform: none; }
+@media (min-width: 769px) and (min-height: 501px) {
+  :root[data-theme] body.lg .cmd-modal { padding: min(16vh, 140px) 32px 32px; }
+  :root[data-theme] body.lg .cmd-modal .cmd-card { max-height: min(100%, 520px); transform: translate3d(0, calc(-100% - 160px), 0); }
+}
+
+.cmd-field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 4px 8px 4px 20px;
+  border-bottom: 1px solid var(--hair-strong);
+  color: var(--text-2);
+}
+.cmd-field > svg { flex: none; }
+.cmd-field input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border: 0;
+  outline: 0; /* the field is the only thing that can have focus here */
+  background: none;
+  color: var(--text-1);
+  font: 500 17px/1.3 var(--f-body); /* ≥16px: iOS does not zoom the page in */
+}
+.cmd-field input::placeholder { color: var(--text-3); opacity: 1; }
+:root[data-theme] body.lg .cmd-field .an-close { margin: 0; }
+
+.cmd-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 36px 0 8px;
+}
+.cmd-heading { padding: 12px 12px 6px; color: var(--text-2); font: 600 12px/1.3 var(--f-body); }
+.cmd-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 12px 6px 8px;
+  border-radius: 16px;
+  color: var(--text-1);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.cmd-item[aria-selected='true'] { background: var(--glass-selection); }
+.cmd-item:active { background: var(--glass-track); }
+.cmd-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--glass-selection);
+  color: var(--text-2);
+}
+.cmd-icon[data-tone='free'] { background: rgba(21, 131, 75, 0.12); color: #15834b; }
+.cmd-icon[data-tone='soon'] { background: rgba(173, 117, 12, 0.13); color: #966307; }
+.cmd-icon[data-tone='busy'] { background: rgba(196, 67, 67, 0.12); color: #b63a3a; }
+.cmd-icon[data-tone='parking'] { background: rgba(8, 126, 172, 0.12); color: #087eac; }
+.cmd-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.cmd-title, .cmd-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-title { font: 600 15px/1.3 var(--f-body); }
+.cmd-sub { color: var(--text-2); font: 400 13px/1.3 var(--f-body); }
+.cmd-meta { flex: none; color: var(--text-2); font: 600 13px/1 var(--f-body); font-variant-numeric: tabular-nums; }
+.cmd-meta[data-tone='free'] { color: #15834b; }
+.cmd-meta[data-tone='soon'] { color: #966307; }
+.cmd-meta[data-tone='busy'] { color: #b63a3a; }
+.cmd-empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 40px 16px; color: var(--text-2); font: 400 14px/1.4 var(--f-body); }
+.cmd-empty strong { color: var(--text-1); font-size: 15px; }
+.cmd-foot {
+  display: none;
+  flex: none;
+  gap: 16px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--hair-strong);
+  color: var(--text-2);
+  font: 500 12px/1 var(--f-body);
+}
+.cmd-foot > span { display: inline-flex; align-items: center; gap: 4px; }
+@media (hover: hover) and (min-width: 769px) { .cmd-foot { display: flex; } }
+
+/* ============================================================
+   STATION CARD — states the feed does not name
+   ============================================================ */
+.popup-dot.status-off { background: #868e9d; }
+.open-now, .open-closed, .open-soon { white-space: nowrap; }
+.open-soon { color: #966307; font-weight: 600; }
+.popup-offline {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--glass-selection);
+  color: var(--text-1);
+  font: 400 13px/1.45 var(--f-body);
+}
+.popup-offline strong { font-weight: 600; }
+.card-site { margin: 0 0 12px; color: var(--text-2); font: 400 13px/1.4 var(--f-body); }
+.card-site strong { color: var(--text-1); }
+.nur-map-grab { display: none; }
+
+/* The results leave the map live and sharp: it is where they are. */
+.sidebar-overlay { display: none; }
+
+.btn:disabled { opacity: 0.45; cursor: default; }
+
+/* Charger filters have nothing to act on while the map shows parking. */
+body[data-mode='parking'] .header #filter-seg.isle { display: none !important; }
+
+/* The answer appears with the card: a staggered entrance left the rows blank
+   for as long as the map kept the main thread busy. */
+.nur-map-card .conn-list .conn { animation: none; }
+
+/* One icon per mode. An earlier `display: grid` had switched both on. */
+.fab .fab-icon--parking, body[data-mode='parking'] .fab .fab-icon--ev { display: none; }
+body[data-mode='parking'] .fab .fab-icon--parking { display: grid; }
+
+/* The loader button blinks until it is found; once is enough. */
+.install-btn::before { animation-iteration-count: 2; }
+
+/* ============================================================
+   PHONES
+   ============================================================ */
+@media (max-width: 768px), (max-width: 1024px) and (max-height: 500px) {
+  :root { --tools-top: calc(var(--header-total-h) + 12px); }
+
+  /* Search and filter: a row of their own under the header. */
+  :root[data-theme] body.lg .header .header-center {
+    position: absolute;
+    top: var(--tools-top);
+    left: max(14px, env(safe-area-inset-left));
+    right: max(14px, env(safe-area-inset-right));
+    grid-column: auto; /* else the grid's middle column is what it is placed in */
+    display: flex;
+    justify-self: stretch;
+    justify-content: flex-start;
+    pointer-events: none;
+  }
+  :root[data-theme] body.lg .search-trigger { width: 44px; padding: 0; }
+  :root[data-theme] body.lg .header #filter-seg { display: flex; flex: 1 1 auto; max-width: 420px; height: 44px; }
+  :root[data-theme] body.lg .header #filter-seg .seg-btn { flex: 1 1 auto; min-height: 40px; padding: 0 8px; font-size: 13px; }
+
+  /* In parking the region takes the filter's place. */
+  :root[data-theme] body.lg .pk-region-trigger {
+    top: var(--tools-top);
+    left: calc(max(14px, env(safe-area-inset-left)) + 52px);
+    right: auto;
+    width: auto;
+    min-height: 44px;
+    height: 44px;
+    max-width: calc(100vw - 80px);
+    padding: 0 12px;
+  }
+
+  /* Down there are the cards, the route and the meter. */
+  .data-status { top: calc(var(--tools-top) + 54px); bottom: auto; }
+  .offline-chip { top: calc(var(--tools-top) + 54px); left: max(14px, env(safe-area-inset-left)); }
+  .toaster { width: calc(100vw - 28px); max-width: 420px; }
+  #neru-notif-stack, body[data-mode='parking'] #neru-notif-stack { top: calc(var(--tools-top) + 52px + var(--toaster-h)); transition: top 300ms ease; }
+
+  /* The one accent on the screen: "nearest". */
+  :root[data-theme] body.lg .tabbar-dock .tabbar-search { color: #fff; background: var(--glass-accent); }
+  :root[data-theme] body.lg .tabbar-dock .tabbar-search:active { background: var(--glass-accent); filter: brightness(0.92); }
+
+  /* The station card is a sheet docked above the tab bar. */
+  .nur-map-card {
+    top: auto;
+    right: 8px;
+    bottom: calc(var(--dock-bottom) + var(--dock-height) + 8px);
+    left: 8px;
+    width: auto;
+    max-width: 560px;
+    max-height: min(56dvh, 480px);
+    margin: 0 auto;
+    border-radius: 28px;
+    background: var(--surface-panel);
+    transition: transform 500ms var(--ease-sheet);
+  }
+  .nur-map-grab {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    display: block;
+    height: 20px;
+    margin-bottom: -4px;
+    touch-action: none;
+  }
+  .nur-map-grab::before {
+    content: '';
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    width: 36px;
+    height: 5px;
+    margin-left: -18px;
+    border-radius: 3px;
+    background: rgba(60, 60, 67, 0.3);
+  }
+  .nur-map-close { top: 8px; right: 8px; }
+  /* The button never waits below the fold of a long connector list. */
+  .nur-map-card .popup-content { display: flex; flex-direction: column; }
+  .nur-map-card .popup-actions { order: 1; margin: 12px 0 0; }
+  .nur-map-card :is(.conn-section-head, .conn-list, .hist-row) { order: 2; }
+  /* What the sheet covers is not there to be tapped through it. */
+  body.has-popup :is(.loc-btn, .nur-map-zoom, .traffic-toggle, .install-btn, .offline-chip),
+  body.sidebar-open :is(.loc-btn, .nur-map-zoom, .traffic-toggle, .install-btn, .offline-chip) { visibility: hidden; }
+
+  /* Results: a sheet with two stops. The map above it stays live. */
+  .sidebar {
+    height: max(calc(100dvh - var(--tools-top) - 52px), 66dvh); /* fully open it stops under the filter row */
+    transition: transform 500ms var(--ease-sheet);
+    border-radius: 28px 28px 0 0;
+    border-top: 0;
+  }
+  :root[data-theme='light'] .sidebar { box-shadow: var(--edge-rim), 0 -8px 40px -16px rgba(13, 18, 32, 0.3); }
+  .sidebar::before { display: none; }
+  .sidebar.open { transform: translate3d(0, var(--snap-y, 0px), 0); }
+  .sidebar[data-snap='peek'] .sidebar-body { overflow-y: hidden; }
+  /* The first card's answer and its button fit above the tab bar. */
+  .sidebar-body { padding-top: 12px; }
+  .sidebar-body .card { display: flex; flex-direction: column; padding-top: 14px; }
+  .sidebar-body .card-actions { order: 1; margin: 0 0 12px; }
+  .sidebar-body :is(.card-strip, .card-site, .hist-row, .conn-list) { order: 2; }
+  .sidebar-body .data-label { letter-spacing: 0.02em; }
+  .sidebar-body .card-data { grid-template-columns: 1fr 1fr 1.45fr; }
+  .sidebar-body .data-val .unit { white-space: nowrap; }
+  .sidebar-eyebrow { display: none; }
+  .sidebar-header { position: relative; align-items: center; padding: 20px 12px 8px 20px; touch-action: none; cursor: grab; }
+  .sidebar-header::before {
+    content: '';
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    width: 36px;
+    height: 5px;
+    margin-left: -18px;
+    border-radius: 3px;
+    background: rgba(60, 60, 67, 0.3);
+  }
+
+  /* Installing is offered in the corner nothing else uses. */
+  .install-btn, body[data-mode='parking'] .install-btn { top: calc(var(--tools-top) + 54px); }
+}
+@media (max-width: 374px) {
+  .seg-count { display: none; }
+}
+/* A phone on its side has width, not height: search and filter move up into
+   the header's empty middle, and everything below starts a row earlier. */
+@media (max-width: 1024px) and (max-height: 500px) {
+  :root { --tools-top: calc(var(--header-total-h) - 46px); }
+  .map-stats { display: none; }
+  :root[data-theme] body.lg .header .header-center {
+    top: 0;
+    left: calc(max(14px, env(safe-area-inset-left)) + 100px);
+    right: calc(max(14px, env(safe-area-inset-right)) + 252px);
+    height: var(--header-total-h);
+    padding-top: var(--safe-top);
+    align-items: center;
+  }
+  :root[data-theme] body.lg .pk-region-trigger {
+    top: calc(var(--safe-top) + (var(--header-h) - 44px) / 2);
+    left: calc(max(14px, env(safe-area-inset-left)) + 152px);
+    max-width: calc(100vw - 440px);
+  }
+  .seg-count { display: none; }
+  .sidebar { height: calc(100dvh - var(--header-total-h) - 8px); }
+  .nur-map-card { max-height: calc(100dvh - var(--header-total-h) - var(--dock-bottom) - var(--dock-height) - 16px); }
+  .nur-map-card .popup-content { padding-top: 4px; }
+  .nur-map-card .popup-divider { display: none; }
+  /* No room for both; the pill can wait until the phone is upright. */
+  .install-btn, body[data-mode='parking'] .install-btn { display: none; }
+}
+
+/* ============================================================
+   ACCESSIBILITY SETTINGS
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+  .toaster, .toast, .toast > *, .sidebar, .nur-map-card, .search-trigger, #neru-notif-stack { transition-duration: 1ms !important; }
+  .install-btn::before { animation: none; }
+}

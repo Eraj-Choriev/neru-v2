@@ -9,12 +9,8 @@
 
 const PARKING_URL = 'https://api.parking.dc.tj/api/v1/getMarkerParking';
 
-// Same proxy ladder as the station feed (js/api.js) — direct first, then
-// public CORS relays.
-const PARKING_PROXIES = [
-  '', // direct
-  'https://api.allorigins.win/raw?url=',
-];
+// Same-origin relay; see fetchFeed() in js/api.js.
+const PARKING_RELAY = '/api/feed/parking';
 
 const PARKING_CACHE_KEY = 'nur-parking-v2';
 const PARKING_CACHE_TTL = 24 * 60 * 60 * 1000; // 24h — the list barely changes
@@ -50,7 +46,6 @@ class ParkingAPI {
     this.lastFetch = null;
     this.isLoading = false;
     this.lastError = null;
-    this.workingProxy = null;
   }
 
   // ── Fetching ──────────────────────────────────────────────────────────────
@@ -85,47 +80,25 @@ class ParkingAPI {
 
     this.isLoading = true;
     try {
-      let data = null;
+      // An empty list cannot populate this map; let the relay try instead.
+      const data = await fetchFeed({
+        direct: PARKING_URL,
+        relay: PARKING_RELAY,
+        valid: (d) => Number(d?.code) === 200 && Array.isArray(d.parks) && d.parks.length > 0,
+      });
+      const zones = data.parks
+        .map((raw) => this.normalizeZone(raw))
+        .filter(Boolean);
+      if (!zones.length) throw new Error('All parking zones failed validation');
 
-      const candidates = [...new Set([this.workingProxy, ...PARKING_PROXIES])]
-        .filter(proxy => proxy !== null);
-      const controllers = candidates.map(() => new AbortController());
-      try {
-        const result = await Promise.any(candidates.map(async (proxy, index) => {
-          const value = await this._tryFetch(proxy, controllers[index]);
-          if (!value) throw new Error('Parking source unavailable');
-          return { value, proxy };
-        }));
-        data = result.value;
-        this.workingProxy = result.proxy;
-      } catch (_) {
-        // Preserve the existing stale-cache and error handling below.
-      } finally {
-        controllers.forEach(controller => controller.abort());
-      }
-
-      // This endpoint returns code as a NUMBER (200), while getMarkerPower
-      // returns it as a STRING ('200'). Compare loosely on purpose.
-      if (data && data.code == 200 && Array.isArray(data.parks)) {
-        const zones = data.parks
-          .map((raw) => this.normalizeZone(raw))
-          .filter(Boolean);
-
-        if (zones.length) {
-          this.zones = zones;
-          this.regionStats = this._aggregateRegionStats(data.parks);
-          this.apiRecordCount = data.parks.length;
-          this.lastFetch = new Date();
-          this.lastError = null;
-          this._writeCache();
-          console.log(`🅿️ Loaded ${zones.length} parking zones (${data.parks.length} raw)`);
-          this._announce();
-        } else {
-          throw new Error('All parking zones failed validation');
-        }
-      } else {
-        throw new Error('No valid parking data from any source');
-      }
+      this.zones = zones;
+      this.regionStats = this._aggregateRegionStats(data.parks);
+      this.apiRecordCount = data.parks.length;
+      this.lastFetch = new Date();
+      this.lastError = null;
+      this._writeCache();
+      console.log(`🅿️ Loaded ${zones.length} parking zones (${data.parks.length} raw)`);
+      this._announce();
     } catch (error) {
       this.lastError = error;
       console.warn('Parking API error:', error.message);
@@ -145,25 +118,6 @@ class ParkingAPI {
     }
 
     return this.zones;
-  }
-
-  async _tryFetch(proxy, controller = new AbortController()) {
-    const timeout = setTimeout(() => controller.abort(), 12000);
-    try {
-      const url = proxy ? proxy + encodeURIComponent(PARKING_URL) : PARKING_URL;
-      const response = await fetch(url, {
-        signal: controller.signal,
-        headers: { Accept: 'application/json' },
-      });
-      if (!response.ok) return null;
-      const data = await response.json();
-      // An empty list cannot populate this map; let another source win.
-      return Number(data?.code) === 200 && Array.isArray(data.parks) && data.parks.length ? data : null;
-    } catch (e) {
-      return null;
-    } finally {
-      clearTimeout(timeout);
-    }
   }
 
   _announce() {

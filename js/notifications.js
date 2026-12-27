@@ -192,16 +192,10 @@ class StationNotifications {
       return;
     }
 
-    const available = stations
-      .filter(s => s.lat && s.lng && s.hasAvailable)
-      .map(s => ({
-        ...s,
-        _dist: GeoLocation.distanceBetween(pos.lat, pos.lng, s.lat, s.lng),
-        recommendedConnector: stationFinder.getRecommendedConnector(s),
-      }))
-      .filter(s => s.recommendedConnector)
-      .filter(s => s._dist <= this.watchRadiusKm)
-      .sort((a, b) => a._dist - b._dist);
+    // One card per site, and only sites a driver can use right now.
+    const available = stationFinder.findNearestStations(stations, pos.lat, pos.lng, stations.length)
+      .filter(s => !s.isClosed && s.distance <= this.watchRadiusKm)
+      .map(s => ({ ...s, _dist: s.distance }));
 
     this._log('log', `📊 showNearbyNow: ${available.length} free station(s) within ${this.watchRadiusKm}km`);
 
@@ -247,7 +241,7 @@ class StationNotifications {
       _dist: GeoLocation.distanceBetween(pos.lat, pos.lng, s.lat, s.lng),
     }));
     const inRadius  = withDist.filter(s => s._dist <= this.watchRadiusKm);
-    const available = inRadius.filter(s => s.hasAvailable).sort((a, b) => a._dist - b._dist);
+    const available = inRadius.filter(s => s.hasAvailable && !s.isClosed).sort((a, b) => a._dist - b._dist);
 
     this._log('log', '📊 Proximity breakdown:', {
       total: stations.length,
@@ -292,6 +286,9 @@ class StationNotifications {
 
       checked++;
       const key  = String(s.id);
+      // Closed for the night: forget the state, so opening time does not
+      // announce every plug on the network as "just freed up".
+      if (s.isClosed) { this.previousStates.delete(key); return; }
       const prev = this.previousStates.get(key);
 
       if (prev === false && s.hasAvailable === true) {

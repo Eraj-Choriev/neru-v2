@@ -276,29 +276,20 @@ class StationAnalytics {
 
     const t = (k) => i18n.t(k);
     const conn = stations.reduce((n, s) => n + (s.totalConnectors || 0), 0);
-    const free = stations.reduce((n, s) => n + (s.freeConnectors || 0), 0);
-    const withFree = stations.filter((s) => s.hasAvailable).length;
+    const { freeConnectors: free, offline, closed } = stationAPI.getStats();
 
     const powered = stations.filter((s) => s.capacityKw > 0);
     const avgKw = powered.length
       ? powered.reduce((n, s) => n + s.capacityKw, 0) / powered.length
       : 0;
 
-    // Charge level only means something on a connector that is charging.
-    const levels = stations.flatMap((s) => (s.connectors || [])
-      .filter((c) => c.isCharging && Number.isFinite(c.chargeLevel))
-      .map((c) => c.chargeLevel));
-    const avgLevel = levels.length
-      ? levels.reduce((a, b) => a + b, 0) / levels.length
-      : null;
-
     return [
       { v: stations.length, l: t('totalStations') },
       { v: conn, l: t('anConnectors') },
-      { v: `${withFree}/${stations.length}`, l: t('anStationsWithFree') },
       { v: (free / stations.length).toFixed(1), l: t('anAvgFreePerStation') },
       { v: `${Math.round(avgKw)} ${t('kwUnit')}`, l: t('anAvgPower') },
-      ...(avgLevel === null ? [] : [{ v: `${Math.round(avgLevel)}%`, l: t('anAvgCharge') }]),
+      { v: offline, l: t('anOffline') },
+      { v: closed, l: t('anClosed') },
     ];
   }
 
@@ -347,12 +338,12 @@ class StationAnalytics {
     const availability = totalConn ? Math.round((live.free / totalConn) * 100) : 0;
 
     const tiles = [
-      { v: live.free, l: t('anFreeConn'), tone: 'free' },
-      { v: live.busy, l: t('anBusyConn'), tone: 'busy' },
-      { v: `${availability}%`, l: t('anAvailability'), tone: 'accent' },
-      { v: `${live.stationsFree}/${live.total}`, l: t('anStationsFree') },
-      { v: live.starting, l: t('anStartingConn'), tone: live.starting ? 'warn' : '' },
-      { v: `${Math.round(live.avgLevel)}%`, l: t('anAvgCharge') },
+      { n: live.free, l: t('anFreeConn'), tone: 'free' },
+      { n: live.busy, l: t('anBusyConn'), tone: 'busy' },
+      { n: availability, s: '%', l: t('anAvailability'), tone: 'accent' },
+      { n: live.stationsFree, s: `/${live.total}`, l: t('anStationsFree') },
+      { n: live.starting, l: t('anStartingConn'), tone: live.starting ? 'warn' : '' },
+      { n: Math.round(live.avgLevel), s: '%', l: t('anAvgCharge') },
     ];
 
     const mostFree = this.ranked('free', 5);
@@ -366,7 +357,7 @@ class StationAnalytics {
         <div class="an-tiles">
           ${tiles.map((x) => `
             <div class="an-tile${x.tone ? ' an-tile--' + x.tone : ''}">
-              <span class="an-tile-v">${esc(String(x.v))}</span>
+              <number-flow class="an-tile-v"></number-flow>
               <span class="an-tile-l">${esc(x.l)}</span>
             </div>`).join('')}
         </div>
@@ -422,6 +413,14 @@ class StationAnalytics {
         </div>
       </footer>
     `;
+
+    // The sheet is rebuilt on every poll; roll each number on from what it was.
+    const before = this._shownTiles || [];
+    body.querySelectorAll('number-flow.an-tile-v').forEach((el, i) => {
+      if (before[i] !== undefined) setNumber(el, before[i], tiles[i].s);
+      setNumber(el, tiles[i].n, tiles[i].s);
+    });
+    this._shownTiles = tiles.map((x) => x.n);
 
     body.querySelector('#an-refresh')?.addEventListener('click', () => {
       app.loadStations().then(() => this.render());

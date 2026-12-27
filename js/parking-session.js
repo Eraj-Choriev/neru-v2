@@ -691,7 +691,7 @@ class ParkingSession {
       this._el.eyebrow.textContent = s.paidNow ? i18n.t('pkPaidTime') : i18n.t('pkFreeNow');
     }
 
-    if (this._el.cost) this._el.cost.textContent = `${s.cost} ${i18n.t('pkSomoni')}`;
+    setNumber(this._el.cost, s.cost, ` ${i18n.t('pkSomoni')}`);
 
     if (this._el.note) {
       if (!s.paidNow) {

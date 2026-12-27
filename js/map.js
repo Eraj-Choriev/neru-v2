@@ -1,4 +1,17 @@
 // NŪR — 2GIS MapGL. Coordinates at the SDK boundary are [longitude, latitude].
+
+/** Phones (and short landscape screens): the tab bar shows, sheets dock to the bottom. */
+const PHONE_QUERY = '(max-width: 768px), (max-width: 1024px) and (max-height: 500px)';
+
+// What a pin says. Colour never carries it alone: a closed station shows a
+// clock and a switched-off one a struck-through bolt.
+const PIN = {
+  free: '#15834b',    // every connector free
+  soon: '#ad750c',    // some free, or a car almost full
+  busy: '#c44343',
+  closed: '#566274',  // outside its opening hours
+  offline: '#868e9d', // missing from the operator's feed
+};
 class StationMap {
   constructor() {
     this.map = null;
@@ -76,8 +89,11 @@ class StationMap {
       disablePitchByUserInteraction: true,
       disableRotationByUserInteraction: true,
       zoomControl: false,
-      copyright: 'topRight',
-      controlsLayoutPadding: { top: 96, right: 16, bottom: 88, left: 16 },
+      // Clear of every floating control: the 2GIS licence wants it readable.
+      copyright: 'bottomLeft',
+      controlsLayoutPadding: this._isPhone()
+        ? { top: 144, right: 16, bottom: 144, left: 16 }
+        : { top: 96, right: 16, bottom: 84, left: 20 },
     });
     this.map.on('error', (event) => this._onMapError(event?.type));
     this.map.on('styleload', () => {
@@ -123,7 +139,9 @@ class StationMap {
     });
     this._resizeObserver.observe(this.container);
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape') { this.closePopup(); this._closeSpider(); }
+      // Esc closes the topmost layer only: a sheet or the results come first.
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('.an-modal.is-open, .sidebar.open')) return;
+      this.closePopup(); this._closeSpider();
     });
     return this.map;
   }
@@ -153,29 +171,83 @@ class StationMap {
     sync(typeof this.map.isTrafficOn === 'function' ? this.map.isTrafficOn() : false);
   }
 
+  _isPhone() { return window.matchMedia(PHONE_QUERY).matches; }
+
   _icon(color, glyph = 'bolt') {
     const key = color + glyph;
     if (!this._icons.has(key)) {
       const shape = glyph === 'bolt'
         ? '<path d="M23 9L13 23h8l-1 10 11-15h-9z" fill="white"/>'
+        : glyph === 'off' ? `<path d="M23 9L13 23h8l-1 10 11-15h-9z" fill="white" opacity=".8"/><path d="M11.5 11.5l21 21" stroke="${color}" stroke-width="7"/><path d="M12 12l20 20" stroke="white" stroke-width="2.5" stroke-linecap="round"/>`
+        : glyph === 'clock' ? '<circle cx="22" cy="22" r="9.5" fill="none" stroke="white" stroke-width="2.8"/><path d="M22 16.5V22l4 2.8" fill="none" stroke="white" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>'
         : glyph === 'P' ? '<path d="M17 31V12h8a6 6 0 010 12h-4v7zm4-11h4a2 2 0 000-4h-4z" fill="white"/>' : '';
       this._icons.set(key, 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44"><circle cx="22" cy="22" r="20" fill="${color}" stroke="white" stroke-width="3"/>${shape}</svg>`));
     }
     return this._icons.get(key);
   }
 
-  _color(s) {
-    return s.freeConnectors === s.totalConnectors && s.freeConnectors > 0
-      ? '#15834b' : s.freeConnectors > 0 || s.maxChargeLevel >= 80 ? '#ad750c' : '#c44343';
+  _state(s) {
+    if (s.isOffline) return 'offline';
+    if (s.isClosed) return 'closed';
+    if (s.freeConnectors > 0 && s.freeConnectors === s.totalConnectors) return 'free';
+    return s.freeConnectors > 0 || s.maxChargeLevel >= 80 ? 'soon' : 'busy';
+  }
+
+  _color(s) { return PIN[this._state(s)]; }
+
+  _stationIcon(s) {
+    const state = this._state(s);
+    return this._icon(PIN[state], state === 'offline' ? 'off' : state === 'closed' ? 'clock' : 'bolt');
+  }
+
+  /**
+   * A cluster is a small donut: the ring shows what share of its stations can
+   * take a car now, is busy, or is shut. It used to turn green as soon as one
+   * station of thirty was free. Shares are rounded to twelfths, so a whole
+   * city of clusters needs a few dozen icons, not one each.
+   */
+  _ringIcon(points) {
+    const states = points.map((p) => p.userData?.state);
+    const parts = [['free', PIN.free], ['soon', '#d99a2b'], ['busy', PIN.busy], ['off', '#b4bac5']]
+      .map(([state, color]) => ({ color, n: states.filter((s) => s === state ||
+        (state === 'off' && s !== 'free' && s !== 'soon' && s !== 'busy')).length }))
+      .filter((part) => part.n);
+    // Largest remainder, but whatever is present keeps at least one slice.
+    const slices = parts.map(({ n }) => Math.max(1, Math.floor(n / points.length * 12)));
+    while (slices.reduce((a, b) => a + b, 0) !== 12) {
+      const total = slices.reduce((a, b) => a + b, 0);
+      const lag = parts.map(({ n }, i) => n / points.length * 12 - slices[i]);
+      const i = lag.indexOf(total < 12 ? Math.max(...lag) : Math.min(...lag.filter((_, j) => slices[j] > 1)));
+      slices[i] += total < 12 ? 1 : -1;
+    }
+    const key = `ring${slices.map((n, i) => n + parts[i].color).join()}`;
+    if (!this._icons.has(key)) {
+      const R = 18, C = 2 * Math.PI * R, gap = parts.length > 1 ? 2 : 0;
+      let at = 0;
+      const arcs = slices.map((n, i) => {
+        const length = n / 12 * C;
+        const arc = `<circle cx="22" cy="22" r="${R}" fill="none" stroke="${parts[i].color}" stroke-width="4.5" stroke-dasharray="${(length - gap).toFixed(2)} ${(C - length + gap).toFixed(2)}" stroke-dashoffset="${(-at - gap / 2).toFixed(2)}" transform="rotate(-90 22 22)"/>`;
+        at += length;
+        return arc;
+      }).join('');
+      this._icons.set(key, 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44"><circle cx="22" cy="22" r="21.5" fill="white"/><circle cx="22" cy="22" r="21.25" fill="none" stroke="#0d1220" stroke-opacity=".16" stroke-width=".5"/>${arcs}</svg>`));
+    }
+    return this._icons.get(key);
+  }
+
+  /** One icon for a WebGL cluster and for the DOM hub drawn over it. */
+  _groupIcon(points, parking) {
+    return parking ? this._icon('#087eac', 'cluster') : this._ringIcon(points);
   }
 
   _cluster(parking) {
     const cluster = new mapgl.Clusterer(this.map, {
       radius: 48,
       clusterStyle: (count, target) => ({
-        type: 'webgl', size: [44, 44],
-        icon: this._icon(parking ? '#087eac' : target.data.some(m => m.userData.free) ? '#15834b' : '#c44343', 'cluster'),
-        labelText: parking ? `P ${count}` : String(count), labelColor: '#ffffff', labelFontSize: 14,
+        type: 'webgl', size: [44, 44], zIndex: 3, // above the route line
+        icon: this._groupIcon(target.data, parking),
+        labelText: parking ? `P ${count}` : String(count),
+        labelColor: parking ? '#ffffff' : '#0d1220', labelFontSize: 14,
       }),
     });
     cluster.on('click', e => {
@@ -188,7 +260,7 @@ class StationMap {
           // The cluster's own coordinates, not the tap's: the hub has to land
           // exactly on the circle that was tapped.
           const at = cluster.clusters?.get?.(e.target.id)?.coordinates || e.lngLat;
-          this._openGroup(data, parking, at, { color: parking ? '#087eac' : data.some(m => m.userData?.free) ? '#15834b' : '#c44343' });
+          this._openGroup(data, parking, at);
         } else {
           const zoom = Math.min(20, cluster.getClusterExpansionZoom(e.target.id) + .2);
           this.map.setCenter(e.lngLat, this._animation());
@@ -213,13 +285,16 @@ class StationMap {
   }
 
   _syncStations() {
+    if (!this.stationCluster) return; // the map never started; keep the data
     const stations = this.stationsVisible ? [...this.stations.values()] : [];
     // Compare compact fields, not the ~600-char icon data URI of every marker.
-    const signature = JSON.stringify(stations.map(s => [s.id, s.lng, s.lat, this._color(s), s.freeConnectors > 0]));
+    const signature = JSON.stringify(stations.map(s => [s.id, s.lng, s.lat, this._state(s)]));
     if (signature !== this._stationSignature) {
       this.stationCluster.load(stations.map(s => ({
-        coordinates: [s.lng, s.lat], icon: this._icon(this._color(s)), size: [36, 36],
-        userData: { id: String(s.id), free: s.freeConnectors > 0 },
+        coordinates: [s.lng, s.lat], icon: this._stationIcon(s),
+        size: s.isOffline ? [28, 28] : [36, 36], // out of service, out of the way
+        zIndex: 3,
+        userData: { id: String(s.id), state: this._state(s) },
       })));
       this._stationSignature = signature;
     }
@@ -231,6 +306,7 @@ class StationMap {
   }
 
   _syncParking() {
+    if (!this.parkingCluster) return;
     const zones = this.parkingVisible
       ? [...this.zones.values()].filter((zone) => this.parkingRegion === null ||
         String(zone.city || '').trim() === this.parkingRegion)
@@ -299,30 +375,43 @@ class StationMap {
     if (this.popupType === 'parking' && zone) this._setCard(this._buildZonePopup(zone));
   }
 
+  /** The stations a card can step through: the open web, or the rest of its site. */
+  _groupIds(id, parking) {
+    if (this._spider) return this._spider.parking === parking ? this._spider.ids : [];
+    const siteKey = parking ? null : this.stations.get(String(id))?.siteKey;
+    if (!siteKey) return [];
+    return [...this.stations.values()].filter((s) => s.siteKey === siteKey)
+      .sort((a, b) => (a.unit ?? 0) - (b.unit ?? 0) || String(a.id).localeCompare(String(b.id), undefined, { numeric: true }))
+      .map((s) => String(s.id));
+  }
+
   _openCard(type, id, html) {
-    this.closePopup();
+    const stepping = Boolean(this.card) && this.popupType === type; // ‹ › : swap, don't re-enter
+    this.closePopup({ instant: true });
     this.popupType = type;
     this.popupId = String(id);
     this.card = document.createElement('section');
     this.card.className = 'nur-map-card neru-popup';
     this.card.setAttribute('role', 'dialog');
     this.card.setAttribute('aria-label', type === 'parking' ? i18n.t('pkPaidZone') : i18n.t('stations'));
-    this.card.innerHTML = '<button class="nur-map-close" type="button" aria-label="' + this._esc(i18n.t('closePanel')) + '">×</button><div class="nur-map-card-body"></div>';
-    if (this._spider && this._spider.parking === (type === 'parking')) {
+    this.card.innerHTML = '<div class="nur-map-grab" aria-hidden="true"></div><button class="nur-map-close" type="button" aria-label="' + this._esc(i18n.t('closePanel')) + '">×</button><div class="nur-map-card-body"></div>';
+    const ids = this._groupIds(id, type === 'parking');
+    if (ids.length > 1) {
       const nav = document.createElement('nav');
       nav.className = 'nur-group-nav';
       nav.setAttribute('aria-label', i18n.t('groupNavigation'));
-      const index = this._spider.ids.indexOf(String(id));
-      nav.innerHTML = `<button type="button" data-group-step="-1" aria-label="${this._esc(i18n.t('previousStation'))}">‹</button><span>${index + 1} / ${this._spider.ids.length}</span><button type="button" data-group-step="1" aria-label="${this._esc(i18n.t('nextStation'))}">›</button>`;
-      this.card.prepend(nav);
+      nav.innerHTML = `<button type="button" data-group-step="-1" aria-label="${this._esc(i18n.t('previousStation'))}">‹</button><span>${ids.indexOf(String(id)) + 1} / ${ids.length}</span><button type="button" data-group-step="1" aria-label="${this._esc(i18n.t('nextStation'))}">›</button>`;
+      this.card.querySelector('.nur-map-card-body').before(nav);
     }
     this.card.querySelector('.nur-map-close').onclick = () => this.closePopup();
     this.card.addEventListener('click', e => {
       const step = e.target.closest('[data-group-step]');
-      if (step && this._spider) {
-        const ids = this._spider.ids;
+      if (step) {
+        const parking = this.popupType === 'parking';
+        const ids = this._groupIds(this.popupId, parking);
+        if (!ids.length) return;
         const index = (ids.indexOf(this.popupId) + Number(step.dataset.groupStep) + ids.length) % ids.length;
-        this._spider.parking ? this.openZonePopup(ids[index]) : this.openStationPopup(ids[index]);
+        parking ? this.openZonePopup(ids[index]) : this.openStationPopup(ids[index]);
         this.card?.querySelector(`[data-group-step="${step.dataset.groupStep}"]`)?.focus({ preventScroll: true });
         return;
       }
@@ -341,11 +430,16 @@ class StationMap {
     this._setCard(html);
     document.body.classList.add('has-popup');
     this.card.querySelector('.nur-map-close').focus({ preventScroll: true });
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      this.card.animate([
-        { opacity: 0, transform: 'translateY(8px) scale(.98)' },
-        { opacity: 1, transform: 'translateY(0) scale(1)' },
-      ], { duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    if (this._isPhone() && typeof Drawer !== 'undefined') {
+      new Drawer(this.card, { scroller: this.card, onClose: () => this.closePopup() });
+    }
+    if (!stepping && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      // Movement only: Safari drops the glass blur while opacity animates.
+      this._isPhone()
+        ? this.card.animate([{ transform: 'translate3d(0, calc(100% + 96px), 0)' }, { transform: 'none' }],
+          { duration: 420, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' })
+        : this.card.animate([{ transform: 'translateY(10px) scale(.97)' }, { transform: 'none' }],
+          { duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)' });
     }
   }
   _setCard(html) {
@@ -374,7 +468,12 @@ class StationMap {
   _positionCard({ cachedChrome = false } = {}) {
     if (!this.card) return;
     const record = (this.popupType === 'parking' ? this.zones : this.stations).get(this.popupId);
-    if (!record) return;
+    if (!record || !this.map) return;
+    // On a phone the card is a sheet docked above the tab bar; CSS places it.
+    if (this._isPhone()) {
+      if (this.card.style.left) Object.assign(this.card.style, { left: '', top: '', right: '', bottom: '', width: '', maxHeight: '' });
+      return;
+    }
     if (!cachedChrome || !this._chromeRects) {
       this._chromeRects = {
         bounds: this.container.getBoundingClientRect(),
@@ -397,34 +496,84 @@ class StationMap {
     const y = Math.max(top, Math.min(bottom - height, bounds.top + point[1] - height - 28));
     Object.assign(this.card.style, { left: `${x}px`, top: `${y}px`, right: 'auto', bottom: 'auto' });
   }
-  closePopup() {
+  closePopup({ instant = false } = {}) {
+    this.highlightedId = null;
+    // The ring can outlive the card: "nearest" on a phone marks a station
+    // without opening one.
+    this.selectedMarker?.destroy(); this.selectedMarker = null;
     if (!this.card) return;
     if (this._positionFrame) { cancelAnimationFrame(this._positionFrame); this._positionFrame = null; }
-    this.card.remove(); this.card = null; this.popupType = null; this.popupId = null;
-    this.selectedMarker?.destroy(); this.selectedMarker = null;
+    const card = this.card;
+    if (instant || !this._isPhone() || window.matchMedia('(prefers-reduced-motion: reduce)').matches) card.remove();
+    else {
+      // From wherever the finger left it, down behind the tab bar.
+      card.inert = true;
+      card.animate([{ transform: card.style.transform || 'none' }, { transform: 'translate3d(0, calc(100% + 96px), 0)' }],
+        { duration: 260, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }).finished.finally(() => card.remove());
+    }
+    this.card = null; this.popupType = null; this.popupId = null;
     document.body.classList.remove('has-popup');
     window.dispatchEvent(new CustomEvent('popupClosed'));
   }
-  _select(lat, lng) {
+  _select(lat, lng, color = PIN.free) {
+    if (!this.map) return;
     this.selectedMarker?.destroy();
-    this.selectedMarker = new mapgl.CircleMarker(this.map, {
-      coordinates: [lng, lat], radius: 25, color: '#15834b22', strokeColor: '#15834b', strokeWidth: 3,
-    });
+    this.selectedMarker = this._ring(lat, lng, color);
     // Opening a station during navigation must not zoom away from the route.
-    if (!this._spider && !this.routeLine) this.flyTo(lat, lng, Math.max(16, this.map.getZoom()));
+    if (!this._spider && !this.routeLine) this.flyTo(lat, lng, Math.max(16, this.map.getZoom()), this._covered());
     this._positionCard();
+  }
+  /**
+   * The halo around a chosen pin. An icon, not mapgl.CircleMarker: that one
+   * reads `radius` as a diameter and ignores the fill's alpha, so it used to
+   * paint a solid disc over the very pin it was pointing at.
+   */
+  _ring(lat, lng, color) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60" viewBox="0 0 60 60"><circle cx="30" cy="30" r="27" fill="${color}" fill-opacity=".14" stroke="white" stroke-width="5"/><circle cx="30" cy="30" r="27" fill="none" stroke="${color}" stroke-width="3"/></svg>`;
+    return new mapgl.Marker(this.map, {
+      coordinates: [lng, lat], icon: 'data:image/svg+xml,' + encodeURIComponent(svg), size: [60, 60], interactive: false, zIndex: 2,
+    });
+  }
+  /** Where the map becomes free: under the header or, on a phone, its filter row. */
+  _toolsBottom() {
+    const bottom = (q) => document.querySelector(q)?.getBoundingClientRect().bottom || 0;
+    return Math.max(bottom('.header'), bottom('.search-trigger'));
+  }
+  /** Pixels of the map hidden along each edge by the header, card and results. */
+  _covered() {
+    const sheet = document.querySelector('.sidebar.open');
+    if (!this._isPhone()) {
+      // The card stands above its pin, the results along the right edge.
+      return { top: this._toolsBottom() + (this.card ? this.card.offsetHeight + 28 : 0), right: sheet?.offsetWidth ?? 0 };
+    }
+    const bounds = this.container.getBoundingClientRect();
+    const dock = document.querySelector('.tabbar-dock')?.getBoundingClientRect().top ?? bounds.bottom;
+    const bottom = this.card ? this.card.offsetHeight + bounds.bottom - dock
+      : sheet ? sheet.offsetHeight - (parseFloat(sheet.style.getPropertyValue('--snap-y')) || 0) : 0;
+    return { top: this._toolsBottom(), bottom };
+  }
+  clearSelection() {
+    if (this.card) return; // the ring belongs to the open card
+    this.selectedMarker?.destroy(); this.selectedMarker = null;
+    this.highlightedId = null;
+  }
+  /** Mark a station and bring it into view without opening its card. */
+  focusStation(station) {
+    this._closeSpider();
+    this.closePopup();
+    this._select(station.lat, station.lng, this._color(station));
   }
   openStationPopup(id) {
     const s = this.stations.get(String(id));
     if (!s) return;
     this._openCard('station', id, this.buildPopup(s));
-    this._select(s.lat, s.lng);
+    this._select(s.lat, s.lng, this._color(s));
   }
   openZonePopup(id) {
     const z = this.zones.get(String(id));
     if (!z) return;
     this._openCard('parking', id, this._buildZonePopup(z));
-    this._select(z.lat, z.lng);
+    this._select(z.lat, z.lng, '#087eac');
   }
   // ---- Spider: a group opened in place, as a web around its cluster ----
   //
@@ -507,7 +656,7 @@ class StationMap {
     Promise.all(closing.map(animation => animation.finished.catch(() => {}))).then(() => spider.element.remove());
   }
 
-  _openGroup(points, parking, coordinates = points[0].coordinates, { color, panned = false } = {}) {
+  _openGroup(points, parking, coordinates = points[0].coordinates, { panned = false } = {}) {
     this.closePopup();
     this._closeSpider();
     const records = parking ? this.zones : this.stations;
@@ -515,11 +664,11 @@ class StationMap {
     if (!sorted.length) return;
 
     const bounds = this.container.getBoundingClientRect();
-    const header = document.querySelector('.header')?.getBoundingClientRect();
-    const dock = document.querySelector('.tabbar-dock')?.getBoundingClientRect();
+    // Whichever is on screen: the phone's tab bar or the desktop's button.
+    const dock = ['.tabbar-dock', '.fab'].map(q => document.querySelector(q)?.getBoundingClientRect()).find(r => r?.height);
     const area = {
       left: 8, right: bounds.width - 8,
-      top: (header ? header.bottom - bounds.top : 0) + 8,
+      top: this._toolsBottom() - bounds.top + 8,
       bottom: (dock?.height ? dock.top - bounds.top : bounds.height) - 8,
     };
     const layout = this._spiderLayout(sorted.length, Math.min(area.right - area.left, area.bottom - area.top) / 2);
@@ -537,7 +686,7 @@ class StationMap {
         this.map.off?.('moveend', reopen);
         if (this._pendingGroup !== token) return;
         this._pendingGroup = null;
-        this._openGroup(points, parking, coordinates, { color, panned: true });
+        this._openGroup(points, parking, coordinates, { panned: true });
       };
       const center = this.map.project(this.map.getCenter());
       this.map.on('moveend', reopen);
@@ -548,7 +697,6 @@ class StationMap {
 
     const [ox, oy] = origin;
     const count = sorted.length;
-    const hubColor = color || (parking ? '#087eac' : sorted.some(p => p.userData?.free) ? '#15834b' : '#c44343');
     const layer = document.createElement('div'); layer.className = 'nur-spider';
 
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); layer.append(svg);
@@ -561,10 +709,10 @@ class StationMap {
     });
 
     const hub = document.createElement('button');
-    hub.type = 'button'; hub.className = 'nur-spider-hub';
+    hub.type = 'button'; hub.className = `nur-spider-hub${parking ? ' is-parking' : ''}`;
     hub.textContent = parking ? `P ${count}` : String(count);
     hub.setAttribute('aria-label', `${count} · ${i18n.t('closePanel')}`);
-    hub.style.cssText = `left:${ox}px;top:${oy}px;--pin-color:${hubColor}`;
+    hub.style.cssText = `left:${ox}px;top:${oy}px;--hub-icon:url("${this._groupIcon(points, parking)}")`;
     hub.onclick = e => { e.stopPropagation(); this.closePopup(); this._closeSpider(); };
 
     const positions = new Map(), reveal = [];
@@ -616,6 +764,7 @@ class StationMap {
     this._spider = { element: layer, positions, animations, reveal, webs, hub, parking, origin: [ox, oy], ids: sorted.map(p => String(p.userData.id)) };
   }
   setUserLocation(lat, lng, { accuracy, heading } = {}) {
+    if (!this.map) return;
     const coordinates = [lng, lat];
     if (!this.userMarker) {
       this.userElement = document.createElement('div');
@@ -641,14 +790,23 @@ class StationMap {
   }
   setFollowUser(on) { this._followUser = !!on; }
   isFollowingUser() { return this._followUser; }
-  flyTo(lat, lng, zoom = 16) {
+  /** The insets are covered pixels: the point lands in the middle of the rest. */
+  flyTo(lat, lng, zoom = 16, { top = 0, right = 0, bottom = 0 } = {}) {
+    if (!this.map) return;
+    const degrees = 360 / (256 * 2 ** zoom); // of longitude per pixel, Web Mercator
+    lng += right / 2 * degrees;
+    lat -= (bottom - top) / 2 * degrees * Math.cos(lat * Math.PI / 180);
     this.map.setCenter([lng, lat], this._animation());
     this.map.setZoom(zoom, this._animation());
   }
-  highlightStation(station) { this.openStationPopup(station.id); }
+  /** Point at a station from the results. No card: the results already say it all. */
+  highlightStation(station) {
+    this.focusStation(station);
+    this.highlightedId = String(station.id);
+  }
   highlightZone(zone) {
     this.clearZoneHighlight();
-    if (zone) this.zoneHighlight = new mapgl.Polyline(this.map, {
+    if (zone && this.map) this.zoneHighlight = new mapgl.Polyline(this.map, {
       coordinates: [zone.a, zone.b].map(([lat,lng]) => [lng,lat]), color: '#087eac', width: 14,
     });
   }
@@ -659,21 +817,20 @@ class StationMap {
     this._routeSignature = null;
   }
   drawOSRMRoute(coords, station, fit = true) {
+    if (!this.map) return;
     const signature = JSON.stringify([coords, station.id]);
     if (signature !== this._routeSignature) {
       this.clearHighlight();
       this.routeLine = new mapgl.Polyline(this.map, {
-        coordinates: coords.map(([lat,lng]) => [lng,lat]), color: '#15834b', width: 6,
+        coordinates: coords.map(([lat,lng]) => [lng,lat]), color: '#15834b', width: 6, zIndex: 1,
       });
-      this.highlightCircle = new mapgl.CircleMarker(this.map, {
-        coordinates: [station.lng,station.lat], radius: 22, color: '#15834b22', strokeColor: '#15834b', strokeWidth: 2,
-      });
+      this.highlightCircle = this._ring(station.lat, station.lng, PIN.free);
       this._routeSignature = signature;
     }
     if (fit && coords.length) this.map.fitBounds({
       southWest: [Math.min(...coords.map(c => c[1])), Math.min(...coords.map(c => c[0]))],
       northEast: [Math.max(...coords.map(c => c[1])), Math.max(...coords.map(c => c[0]))],
-    }, { padding: { top: 110, bottom: 210, left: 40, right: 40 }, maxZoom: 17, animation: this._animation() });
+    }, { padding: { top: 150, bottom: 210, left: 40, right: 40 }, maxZoom: 17, animation: this._animation() });
   }
 
   _buildZonePopup(zone) {
@@ -794,6 +951,14 @@ class StationMap {
     );
   }
 
+  /** "27 дек., 18:40" in Dushanbe time and the app's language. */
+  _when(ms) {
+    const locale = { tj: 'tg-TJ', ru: 'ru-RU', en: 'en-GB' }[i18n.getLang()] || 'ru-RU';
+    return new Intl.DateTimeFormat(locale, {
+      timeZone: 'Asia/Dushanbe', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+    }).format(ms);
+  }
+
   buildPopup(station) {
     const escHtml = (v) => this._esc(v);
     const activeRoute = typeof stationRouter !== 'undefined' ? stationRouter.activeRoute : null;
@@ -823,10 +988,13 @@ class StationMap {
       let openBadge = '';
       if (scheduleIs24) {
         openBadge = `<span class="open-now">${escHtml(i18n.t('open247'))}</span>`;
-      } else if (scheduleIsOpen !== null) {
-        openBadge = scheduleIsOpen
-          ? `<span class="open-now">${escHtml(i18n.t('openNow'))}</span>`
-          : `<span class="open-closed">${escHtml(i18n.t('closedUntil'))}</span>`;
+      } else if (scheduleIsOpen !== null && !station.isOffline && (scheduleIsOpen || station.isClosed)) {
+        // Past closing time with cars still charging it is evidently open: no badge.
+        openBadge = !scheduleIsOpen
+          ? `<span class="open-closed">${escHtml(i18n.t('opensAt'))} ${escHtml(sch.open)}</span>`
+          : sch.closesIn <= 60
+            ? `<span class="open-soon">${escHtml(i18n.t('closesAt'))} ${escHtml(sch.close)}</span>`
+            : `<span class="open-now">${escHtml(i18n.t('openNow'))}</span>`;
       }
       scheduleRow = `
         <div class="popup-schedule-row">
@@ -852,8 +1020,11 @@ class StationMap {
     // Status indicator
     const free = station.freeConnectors;
     const total = station.totalConnectors;
-    const dotCls = total > 0 && free === total ? 'status-all-free' : free > 0 ? 'status-partial' : 'status-busy';
-    const dotLabel = total > 0 && free === total
+    const dotCls = station.isOffline || station.isClosed ? 'status-off'
+      : total > 0 && free === total ? 'status-all-free' : free > 0 ? 'status-partial' : 'status-busy';
+    const dotLabel = station.isOffline ? escHtml(i18n.t('stationOffline'))
+      : station.isClosed ? escHtml(i18n.t('stationClosed'))
+      : total > 0 && free === total
       ? escHtml(i18n.t('freeNow'))
       : free > 0
         ? `${free}/${total} · ${escHtml(i18n.t('available'))}`
@@ -915,6 +1086,12 @@ class StationMap {
 
     const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${station.lat},${station.lng}`;
 
+    // Say what is known — it is missing from the operator's list — and when it
+    // was last there. The feed never gives a reason, so neither does the card.
+    const offlineNote = station.isOffline
+      ? `<p class="popup-offline">${escHtml(i18n.t('offlineNote'))} <strong>${escHtml(i18n.t('lastSeenAt'))} ${escHtml(this._when(station.lastSeen))}</strong></p>`
+      : '';
+
     return `
       <div class="popup-content">
         <div class="popup-head">
@@ -940,11 +1117,17 @@ class StationMap {
           ${distChip}
         </div>
 
+        ${offlineNote}
         ${scheduleRow}
         ${typeof stationAnalytics !== 'undefined' ? stationAnalytics.stationHistoryHtml(station.id) : ''}
         ${connSectionHead}
         <div class="conn-list">${connRows}</div>
 
+        ${station.isOffline ? `
+        <div class="popup-actions popup-actions--single">
+          <a href="${directionsUrl}" target="_blank" rel="noopener" class="btn btn-ghost">${escHtml(i18n.t('openGoogleMaps'))}</a>
+        </div>
+      </div>` : `
         <div class="popup-actions">
           <button class="btn btn-primary" data-action="route" data-station-id="${escHtml(station.id)}" data-connector-id="${escHtml(targetConnectorId ?? '')}" aria-label="${escHtml(i18n.t('routeToConnector'))} #${escHtml(targetConnectorId ?? '')}" ${targetConnectorId == null ? 'disabled' : ''}>
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 12 5 10 9 14 15 8 19 12"/><path d="M3 18h18"/></svg>
@@ -955,7 +1138,7 @@ class StationMap {
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </a>
         </div>
-      </div>
+      </div>`}
     `;
   }
 
