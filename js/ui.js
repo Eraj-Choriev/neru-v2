@@ -649,6 +649,7 @@ class UI {
     this.sidebar.classList.add('open');
     this.sidebarOverlay.classList.add('visible');
     document.body.classList.add('sidebar-open');
+    stationNotifications.dismissNearby();
     this.renderResults(results);
     this.sidebarContent.scrollTop = 0;
     this.sidebarDrawer.snapTo(0);
