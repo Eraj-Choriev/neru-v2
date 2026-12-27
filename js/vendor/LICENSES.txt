@@ -2,6 +2,7 @@ Third-party code shipped with this site.
 
 Vendored:   number-flow 0.6.2 (js/vendor/number-flow.js)
 Ported:     sonner 2.0.8 (js/toast.js), vaul 1.1.2 (js/drawer.js), cmdk 1.1.1 (js/palette.js)
+Voice:      assets/voice/**, recorded with Piper (github.com/OHF-Voice/piper1-gpl), which is not shipped
 
 ==== number-flow ====
 
@@ -86,3 +87,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+==== voice recordings ====
+
+assets/voice/ru  Piper voice "natasha" (ru_RU, medium), trained on the "Natasha"
+                 dataset by SOVA TTS (dataset.sova.ai/SOVA-TTS/natasha) and
+                 fine-tuned from a Hi-Fi TTS reader 92 voice, used under
+                 Creative Commons Attribution 4.0 International,
+                 https://creativecommons.org/licenses/by/4.0/ .
+                 The recordings are synthesised speech made with that voice.
+assets/voice/en  Piper voice "ljspeech" (en_US, high), trained on the LJ Speech
+                 dataset by Keith Ito (keithito.com/LJ-Speech-Dataset), public domain.

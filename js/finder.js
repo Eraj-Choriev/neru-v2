@@ -25,6 +25,23 @@ class StationFinder {
     return this.getAvailableConnectors(station)[0] || null;
   }
 
+  /** Power a car would get at a plug here; the nameplate only if nothing better is known. */
+  _power(station) {
+    const expected = typeof powerMeter !== 'undefined' ? powerMeter.expected(station)?.kw : null;
+    return expected ?? station.capacityKw ?? 0;
+  }
+
+  /**
+   * Extra minutes a weak station costs against a normal 60 kW plug, for the
+   * same 30 kWh. Added to the drive, so a slow unit next door gives way to a
+   * normal one a few minutes further. Capped: the button says "nearest", and
+   * the power is an estimate.
+   */
+  slowMinutes(station) {
+    const kw = this._power(station);
+    return kw > 0 ? Math.min(StationFinder.SLOW_CAP_MIN, Math.max(0, 30 / kw * 60 - 30)) : 0;
+  }
+
   /**
    * One recommendation per site, nearest first. A site is a row of separate
    * units sharing a forecourt ("Амфитеатр №1…№8"), and a list of five units
@@ -62,7 +79,7 @@ class StationFinder {
         const { station, available } = site.options.sort((a, b) =>
           (String(b.station.id) === routedId) - (String(a.station.id) === routedId) ||
           b.available.length - a.available.length ||
-          (b.station.capacityKw || 0) - (a.station.capacityKw || 0) ||
+          this._power(b.station) - this._power(a.station) ||
           this._connectorCollator.compare(String(a.station.name), String(b.station.name)))[0];
         const distance = GeoLocation.distanceBetween(userLat, userLng, station.lat, station.lng);
         return {
@@ -72,15 +89,15 @@ class StationFinder {
           availableConnectors: available,
           recommendedConnector: this.getRecommendedConnector(station),
           statusTag: station.isClosed ? 'closed' : 'freeNow',
+          slowMinutes: this.slowMinutes(station),
           siteUnits: site.units,
           siteFree: site.free,
           siteTotal: site.total,
         };
       })
       .sort((a, b) => Boolean(a.isClosed) - Boolean(b.isClosed) ||
-        a.distance - b.distance ||
-        b.siteFree - a.siteFree ||
-        (b.capacityKw || 0) - (a.capacityKw || 0))
+        (a.distance + a.slowMinutes * StationFinder.KM_PER_MIN) - (b.distance + b.slowMinutes * StationFinder.KM_PER_MIN) ||
+        b.siteFree - a.siteFree)
       .slice(0, limit);
 
     return this.results;
@@ -108,5 +125,8 @@ class StationFinder {
     return this.results.length > 0 ? this.results[0] : null;
   }
 }
+
+StationFinder.SLOW_CAP_MIN = 10;
+StationFinder.KM_PER_MIN = 0.35; // straight-line km a car covers in a city minute
 
 const stationFinder = new StationFinder();

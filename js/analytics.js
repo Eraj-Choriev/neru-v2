@@ -6,14 +6,25 @@
 // free, when the city is busiest — only exists if we remember. The app
 // already polls every 30s, so this module records each poll locally and
 // derives the history from it. Nothing leaves the device.
+//
+// "Free" here means a driver could charge. The feed keeps saying Available all
+// night, when the whole network is shut; counted at face value that made every
+// station look free and every night look like the best time to come. So closed
+// stations are neither shown as free nor recorded.
 
 const ANALYTICS_KEY = 'nur-analytics-v1';
+const AN_DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Hour of day in Dushanbe (UTC+5, no DST), wherever the phone thinks it is. */
+const dushanbeHour = (ms) => new Date(ms + 5 * 60 * 60 * 1000).getUTCHours();
 
 class StationAnalytics {
   constructor() {
     this.BUCKET_MS = 5 * 60 * 1000;  // one trend point per 5 minutes
     this.MAX_TREND = 288;            // 24 hours of them
-    this.MIN_SAMPLES = 3;            // below this a per-station rate is noise
+    this.MIN_SAMPLES = 20;           // ten minutes of polls; below this a per-station rate is noise
+    this.GAP_MS = 20 * 60 * 1000;    // no line is drawn across a longer silence
+    this.LIST_ROWS = 5;              // before "show all"
     // A rate printed on a card is a claim to a driver about to drive there,
     // so it needs more evidence than a row in a ranking list: ~20 minutes of
     // polling for the rate, and six separate hours for a claim about time.
@@ -31,10 +42,24 @@ class StationAnalytics {
       const raw = localStorage.getItem(ANALYTICS_KEY);
       if (raw) {
         const p = JSON.parse(raw);
-        if (p && p.v === 1) return p;
+        if (p?.v === 2) return p;
+        if (p?.v === 1) return this._withoutNights(p);
       }
     } catch (_) {}
-    return { v: 1, since: Date.now(), trend: [], st: {} };
+    return { v: 2, since: Date.now(), trend: [], st: {} };
+  }
+
+  /** Version 1 also counted closed hours as free; the network runs 08:00–22:00. */
+  _withoutNights(old) {
+    const open = (hour) => hour >= 8 && hour < 22;
+    const st = {};
+    for (const [id, r] of Object.entries(old.st || {})) {
+      const h = Object.fromEntries(Object.entries(r.h || {}).filter(([hour]) => open(+hour)));
+      const sum = (i) => Object.values(h).reduce((n, x) => n + x[i], 0);
+      if (sum(0)) st[id] = { n: r.n, c: sum(0), f: sum(1), h };
+    }
+    const trend = (old.trend || []).filter(([t]) => open(dushanbeHour(t)));
+    return { v: 2, since: old.since || Date.now(), trend, st };
   }
 
   _save() {
@@ -48,29 +73,31 @@ class StationAnalytics {
   }
 
   reset() {
-    this.data = { v: 1, since: Date.now(), trend: [], st: {} };
+    this.data = { v: 2, since: Date.now(), trend: [], st: {} };
     this._save();
   }
 
   // ---- recording ---------------------------------------------------
 
   /** Fold one poll of stations into the stored history. */
-  record(stations) {
+  record(stations, now = Date.now()) {
     if (!Array.isArray(stations) || !stations.length) return;
 
-    const now = Date.now();
-    const hour = new Date(now).getHours();
-    let free = 0, busy = 0, starting = 0, stationsFree = 0, levelSum = 0, levelN = 0;
+    const hour = dushanbeHour(now);
+    const live = { total: stations.length, working: 0, stationsFree: 0, plugs: 0, free: 0, starting: 0, charging: 0, other: 0, closed: 0, avgLevel: 0 };
+    let levelSum = 0, levelN = 0;
 
     for (const s of stations) {
-      const total = s.totalConnectors || 0;
-      const f = s.freeConnectors || 0;
-      free += f;
-      busy += Math.max(0, total - f);
-      if (s.hasAvailable) stationsFree++;
+      live.plugs += s.totalConnectors || 0;
+      if (s.isClosed) { live.closed += s.totalConnectors || 0; continue; }
+      live.working++;
+      if (s.hasAvailable) live.stationsFree++;
 
       for (const c of s.connectors || []) {
-        if (c.isStarting) starting++;
+        if (c.isAvailable) live.free++;
+        else if (c.isStarting) live.starting++;
+        else if (c.isCharging) live.charging++;
+        else live.other++;
         if ((c.isCharging || c.isStarting) && c.chargeLevel > 0) { levelSum += c.chargeLevel; levelN++; }
       }
 
@@ -82,40 +109,30 @@ class StationAnalytics {
       h[0]++;
       if (s.hasAvailable) h[1]++;
     }
+    live.avgLevel = levelN ? levelSum / levelN : 0;
 
     // One trend point per bucket: overwrite inside the current bucket so a
     // 30s poll cadence doesn't blow up storage.
-    const bucket = Math.floor(now / this.BUCKET_MS) * this.BUCKET_MS;
-    const last = this.data.trend[this.data.trend.length - 1];
-    const point = [bucket, free, busy, stationsFree];
-    if (last && last[0] === bucket) this.data.trend[this.data.trend.length - 1] = point;
-    else this.data.trend.push(point);
-
-    if (this.data.trend.length > this.MAX_TREND) {
-      this.data.trend = this.data.trend.slice(-this.MAX_TREND);
+    if (live.working) {
+      const bucket = Math.floor(now / this.BUCKET_MS) * this.BUCKET_MS;
+      const last = this.data.trend[this.data.trend.length - 1];
+      const point = [bucket, live.free, live.starting + live.charging + live.other, live.stationsFree];
+      if (last && last[0] === bucket) this.data.trend[this.data.trend.length - 1] = point;
+      else this.data.trend.push(point);
+      if (this.data.trend.length > this.MAX_TREND) this.data.trend = this.data.trend.slice(-this.MAX_TREND);
     }
 
     this.lastRecordedAt = now;
-    this.live = {
-      total: stations.length,
-      free, busy, starting, stationsFree,
-      avgLevel: levelN ? levelSum / levelN : 0,
-      fast: stations.filter((s) => (s.capacityKw || 0) >= 100).length,
-    };
+    this.live = live;
     this._save();
   }
 
   // ---- derived views ----------------------------------------------
 
-  /** How long we have been collecting, and how much we have. */
+  /** How long the network was actually watched — not how long ago that began. */
   coverage() {
-    const first = this.data.trend[0]?.[0] || this.data.since;
-    return {
-      since: first,
-      hours: Math.max(0, (Date.now() - first) / 3600000),
-      points: this.data.trend.length,
-      stations: Object.keys(this.data.st).length,
-    };
+    const points = this.data.trend.length;
+    return { hours: points * this.BUCKET_MS / 3600000, points };
   }
 
   /** Stations ranked by how often they had a free connector. */
@@ -123,13 +140,14 @@ class StationAnalytics {
     const rows = Object.entries(this.data.st)
       .filter(([, r]) => r.c >= this.MIN_SAMPLES)
       .map(([id, r]) => ({ id, name: r.n, rate: r.f / r.c, samples: r.c }));
-    rows.sort((a, b) => (order === 'free' ? b.rate - a.rate : a.rate - b.rate));
+    // Equal rates are common (many stations are never full): better evidence first.
+    rows.sort((a, b) => (order === 'free' ? b.rate - a.rate : a.rate - b.rate) || b.samples - a.samples);
     return rows.slice(0, limit);
   }
 
-  /** Free-connector trend, oldest first. */
-  trend() {
-    return this.data.trend.map(([t, free, busy, stationsFree]) => ({ t, free, busy, stationsFree }));
+  /** Free-connector trend over the last 24 hours, oldest first. */
+  trend(now = Date.now()) {
+    return this.data.trend.filter(([t]) => now - t <= AN_DAY_MS).map(([t, free, busy, stationsFree]) => ({ t, free, busy, stationsFree }));
   }
 
   /**
@@ -195,7 +213,7 @@ class StationAnalytics {
       }
     }
 
-    const nowHour = new Date().getHours();
+    const nowHour = dushanbeHour(Date.now());
     const atNow = hours.find((x) => x.hour === nowHour) || null;
 
     return { rate, samples: r.c, hours: hours.length, busy, atNow };
@@ -265,32 +283,27 @@ class StationAnalytics {
   /** Re-render only while visible, so background polls stay cheap. */
   refresh() { if (this.isOpen()) this.render(); }
 
-  /**
-   * A standing picture of the network, not the rolling local history: these
-   * come straight off the current station list, so they read the same on a
-   * first visit as they do after a week of polling.
-   */
-  overall() {
-    const stations = stationAPI.getStations();
-    if (!stations.length) return null;
+  /** Stations missing from the feed, one row per site, latest to vanish first. */
+  offlineSites() {
+    const units = new Map(); // siteKey → units still in the feed
+    for (const s of stationAPI.getStations()) units.set(s.siteKey, (units.get(s.siteKey) || 0) + 1);
+    const sites = new Map();
+    for (const s of stationAPI.offlineStations) {
+      const site = sites.get(s.siteKey) || { id: s.id, name: s.siteName || s.name, off: 0, kw: 0, lastSeen: 0 };
+      sites.set(s.siteKey, site);
+      site.off++;
+      site.kw += s.capacityKw || 0;
+      site.lastSeen = Math.max(site.lastSeen, s.lastSeen);
+      site.units = site.off + (units.get(s.siteKey) || 0);
+    }
+    return [...sites.values()].sort((a, b) => b.lastSeen - a.lastSeen || b.off - a.off);
+  }
 
-    const t = (k) => i18n.t(k);
-    const conn = stations.reduce((n, s) => n + (s.totalConnectors || 0), 0);
-    const { freeConnectors: free, offline, closed } = stationAPI.getStats();
-
-    const powered = stations.filter((s) => s.capacityKw > 0);
-    const avgKw = powered.length
-      ? powered.reduce((n, s) => n + s.capacityKw, 0) / powered.length
-      : 0;
-
-    return [
-      { v: stations.length, l: t('totalStations') },
-      { v: conn, l: t('anConnectors') },
-      { v: (free / stations.length).toFixed(1), l: t('anAvgFreePerStation') },
-      { v: `${Math.round(avgKw)} ${t('kwUnit')}`, l: t('anAvgPower') },
-      { v: offline, l: t('anOffline') },
-      { v: closed, l: t('anClosed') },
-    ];
+  /** When the shut network opens, or null while any of it is working. */
+  opensAt() {
+    if (!this.live || this.live.working) return null;
+    const times = stationAPI.getStations().map((s) => parseSchedule(s.schedule)?.open).filter(Boolean).sort();
+    return times[0] || null;
   }
 
   /** The paid-parking scheme in numbers. Static by nature — the feed and the
@@ -334,59 +347,14 @@ class StationAnalytics {
       return;
     }
 
-    const totalConn = live.free + live.busy;
-    const availability = totalConn ? Math.round((live.free / totalConn) * 100) : 0;
-
-    const tiles = [
-      { n: live.free, l: t('anFreeConn'), tone: 'free' },
-      { n: live.busy, l: t('anBusyConn'), tone: 'busy' },
-      { n: availability, s: '%', l: t('anAvailability'), tone: 'accent' },
-      { n: live.stationsFree, s: `/${live.total}`, l: t('anStationsFree') },
-      { n: live.starting, l: t('anStartingConn'), tone: live.starting ? 'warn' : '' },
-      { n: Math.round(live.avgLevel), s: '%', l: t('anAvgCharge') },
-    ];
-
     const mostFree = this.ranked('free', 5);
     const mostBusy = this.ranked('busy', 5);
-    const overall = this.overall();
     const parking = this.parkingFacts();
 
     body.innerHTML = `
-      <section class="an-sec">
-        <h3 class="an-h">${esc(t('anNow'))}</h3>
-        <div class="an-tiles">
-          ${tiles.map((x) => `
-            <div class="an-tile${x.tone ? ' an-tile--' + x.tone : ''}">
-              <number-flow class="an-tile-v"></number-flow>
-              <span class="an-tile-l">${esc(x.l)}</span>
-            </div>`).join('')}
-        </div>
-      </section>
-
-      ${overall ? `
-      <section class="an-sec">
-        <h3 class="an-h">${esc(t('anOverall'))}<span class="an-sub">${esc(t('anOverallHint'))}</span></h3>
-        <div class="an-tiles">
-          ${overall.map((x) => `
-            <div class="an-tile">
-              <span class="an-tile-v">${esc(String(x.v))}</span>
-              <span class="an-tile-l">${esc(x.l)}</span>
-            </div>`).join('')}
-        </div>
-      </section>` : ''}
-
-      ${parking ? `
-      <section class="an-sec an-sec--parking">
-        <h3 class="an-h">${esc(t('anParking'))}<span class="an-sub">${esc(t('anParkingHint'))}</span></h3>
-        <div class="an-tiles">
-          ${parking.map((x) => `
-            <div class="an-tile">
-              <span class="an-tile-v">${esc(String(x.v))}</span>
-              <span class="an-tile-l">${esc(x.l)}</span>
-            </div>`).join('')}
-        </div>
-        <p class="an-note">${esc(t('anPkNote'))}</p>
-      </section>` : ''}
+      ${this._nowSection()}
+      ${this._powerSection()}
+      ${this._offlineSection()}
 
       <section class="an-sec">
         <h3 class="an-h">${esc(t('anTrend24'))}<span class="an-sub">${esc(t('anTrendHint'))}</span></h3>
@@ -403,6 +371,19 @@ class StationAnalytics {
         ${this._rankList(t('anMostBusy'), mostBusy, 'busy')}
       </div>
 
+      ${parking ? `
+      <section class="an-sec an-sec--parking">
+        <h3 class="an-h">${esc(t('anParking'))}<span class="an-sub">${esc(t('anParkingHint'))}</span></h3>
+        <div class="an-tiles">
+          ${parking.map((x) => `
+            <div class="an-tile">
+              <span class="an-tile-v">${esc(String(x.v))}</span>
+              <span class="an-tile-l">${esc(x.l)}</span>
+            </div>`).join('')}
+        </div>
+        <p class="an-note">${esc(t('anPkNote'))}</p>
+      </section>` : ''}
+
       <footer class="an-foot">
         <!-- Label before the number: reads correctly at any count in all three languages -->
         <span>${esc(t('anObserved'))}: <strong>${this._dur(cov.hours)}</strong> · ${esc(t('anSamples'))}: <strong>${cov.points}</strong></span>
@@ -415,12 +396,25 @@ class StationAnalytics {
     `;
 
     // The sheet is rebuilt on every poll; roll each number on from what it was.
-    const before = this._shownTiles || [];
-    body.querySelectorAll('number-flow.an-tile-v').forEach((el, i) => {
-      if (before[i] !== undefined) setNumber(el, before[i], tiles[i].s);
-      setNumber(el, tiles[i].n, tiles[i].s);
+    const before = this._shown || {};
+    this._shown = {};
+    body.querySelectorAll('number-flow[data-n]').forEach((el) => {
+      const { key, n, suffix = '' } = el.dataset;
+      if (before[key] !== undefined) setNumber(el, before[key], suffix);
+      setNumber(el, Number(n), suffix);
+      this._shown[key] = Number(n);
     });
-    this._shownTiles = tiles.map((x) => x.n);
+
+    body.querySelectorAll('[data-an-station]').forEach((el) => el.addEventListener('click', () => {
+      this.close();
+      app.showStation(el.dataset.anStation);
+    }));
+    body.querySelectorAll('[data-an-more]').forEach((el) => el.addEventListener('click', () => {
+      const list = el.dataset.anMore;
+      this._expanded = { ...this._expanded, [list]: !this._expanded?.[list] };
+      this.render();
+      document.querySelector(`[data-an-more="${list}"]`)?.focus({ preventScroll: true });
+    }));
 
     body.querySelector('#an-refresh')?.addEventListener('click', () => {
       app.loadStations().then(() => this.render());
@@ -433,59 +427,190 @@ class StationAnalytics {
     this._tickCountdown();
   }
 
+  // ---- sections ----------------------------------------------------
+
+  /** A number that rolls to its new value when the sheet is redrawn. */
+  _n(key, n, suffix = '') {
+    return `<number-flow data-key="${key}" data-n="${n}" data-suffix="${esc(suffix)}"></number-flow>`;
+  }
+
+  /** Every plug of the network, split into what it is doing this minute. */
+  _nowSection() {
+    const t = (k) => i18n.t(k);
+    const live = this.live;
+    const opens = this.opensAt();
+    const parts = [
+      ['free', live.free, t('anPlugsFree')],
+      ['starting', live.starting, t('startCharging')],
+      ['charging', live.charging, t('charging')],
+      ['other', live.other, t('occupied')],
+      ['closed', live.closed, t('anPlugsClosed')],
+    ].filter(([key, n]) => n || key === 'free' || key === 'charging');
+    const share = (n) => (live.plugs ? Math.round(n / live.plugs * 100) : 0);
+
+    return `
+      <section class="an-sec">
+        <h3 class="an-h">${esc(t('anNow'))}</h3>
+        <p class="an-lead"><strong>${this._n('free', live.free)}</strong> ${esc(t('anFreeOf').replace('{n}', live.plugs))}</p>
+        ${live.plugs ? `
+        <div class="an-split" role="img" aria-label="${esc(parts.map(([, n, l]) => `${l}: ${n}`).join(', '))}">
+          ${parts.filter(([, n]) => n).map(([key, n, label]) => `<i class="an-c--${key}" style="flex-grow:${n}" title="${esc(label)}: ${n} (${share(n)}%)"></i>`).join('')}
+        </div>` : ''}
+        <ul class="an-legend">
+          ${parts.map(([key, n, label]) => `<li><i class="an-c--${key}" aria-hidden="true"></i>${esc(label)} <strong>${this._n(key, n)}</strong></li>`).join('')}
+        </ul>
+        ${opens ? `<p class="an-note an-note--box">${esc(t('anNetClosed').replace('{time}', opens))}</p>` : ''}
+        <div class="an-tiles an-tiles--3">
+          ${[
+            [this._n('working', live.working, `/${live.total + (stationAPI.offlineStations?.length || 0)}`), t('anWorking')],
+            [this._n('stationsFree', live.stationsFree), t('anStationsFree')],
+            [live.avgLevel ? this._n('avgLevel', Math.round(live.avgLevel), '%') : '—', t('anAvgCharge')],
+          ].map(([v, l]) => `<div class="an-tile"><span class="an-tile-v">${v}</span><span class="an-tile-l">${esc(l)}</span></div>`).join('')}
+        </div>
+      </section>`;
+  }
+
+  /** Nameplate against what plugs deliver, and every car charging now. */
+  _powerSection() {
+    if (typeof powerMeter === 'undefined') return '';
+    const t = (k) => i18n.t(k);
+    const kw = t('kwUnit');
+    const stations = stationAPI.getStations();
+    const rated = stations.map((s) => s.capacityKw).filter((n) => n > 0);
+    if (!rated.length) return '';
+    const expected = stations.map((s) => powerMeter.expected(s)?.kw).filter(Boolean);
+    const active = powerMeter.active(stations);
+    const measured = active.filter((x) => x.now).map((x) => x.now.kw);
+
+    const rows = this._cut('power', active).map(({ station: s, connector: c, now }) => {
+      const share = now ? Math.min(100, Math.round(now.kw / (s.capacityKw || now.kw) * 100)) : 0;
+      return `
+        <li><button class="an-item" type="button" data-an-station="${esc(s.id)}">
+          <span class="an-item-main">
+            <span class="an-item-name">${esc(s.name)}</span>
+            <span class="an-item-sub">${esc([`${t('connectorLabel')} ${c.id}`, c.chargeLevel ? `${t('anLevel')} ${Math.round(c.chargeLevel)}%` : null, now?.to80 ? t('pwTo80').replace('{min}', now.to80) : null].filter(Boolean).join(' · '))}</span>
+            <span class="pw-meter" aria-hidden="true"><i style="width:${share}%"></i></span>
+          </span>
+          <span class="an-item-val${now ? '' : ' is-pending'}">${now ? `≈${now.kw} ${esc(kw)}<small>${esc(t('pwOf').replace('{kw}', s.capacityKw))}</small>` : esc(t(c.isStarting ? 'startCharging' : 'pwMeasuring'))}</span>
+        </button></li>`;
+    }).join('');
+
+    const known = stations.map((s) => ({ id: s.id, name: s.name, ...powerMeter.typical(s.id) })).filter((s) => s.kw)
+      .sort((a, b) => b.kw - a.kw);
+    const top = known[0]?.kw || 1;
+    const bars = (list) => list.map((s) => ({ ...s, rate: s.kw / top, value: `≈${s.kw} ${kw}` }));
+
+    return `
+      <section class="an-sec">
+        <h3 class="an-h">${esc(t('anPower'))}<span class="an-sub">${esc(t('anPowerHint'))}</span></h3>
+        <div class="an-tiles an-tiles--3">
+          ${[
+            [`${PowerMeter.median(rated)} ${kw}`, t('anRated')],
+            [`≈${PowerMeter.median(expected)} ${kw}`, t('anPerPlug')],
+            [measured.length ? `≈${PowerMeter.median(measured)} ${kw}` : '—', t('anMeasuredNow')],
+          ].map(([v, l]) => `<div class="an-tile"><span class="an-tile-v">${esc(v)}</span><span class="an-tile-l">${esc(l)}</span></div>`).join('')}
+        </div>
+        <h4 class="an-h4">${esc(t('anChargingNow'))} <span>${active.length}</span></h4>
+        ${active.length ? `<ul class="an-items">${rows}</ul>${this._more('power', active)}` : `<p class="an-note">${esc(t('anNobody'))}</p>`}
+        ${known.length >= 6 ? `<div class="an-cols an-cols--gap">
+          ${this._rankList(t('anStrong'), bars(known.slice(0, 5)), 'free')}
+          ${this._rankList(t('anWeak'), bars(known.slice(-5).reverse()), 'busy')}
+        </div>` : ''}
+        <p class="an-note an-note--after">${esc(t('anPowerNote'))}</p>
+      </section>`;
+  }
+
+  _offlineSection() {
+    const t = (k) => i18n.t(k);
+    const sites = this.offlineSites();
+    const units = sites.reduce((n, s) => n + s.off, 0);
+    return `
+      <section class="an-sec">
+        <h3 class="an-h">${esc(t('anOffTitle'))}<span class="an-sub">${esc(t('anOffHint'))}</span></h3>
+        ${sites.length ? `
+        <p class="an-lead"><strong>${this._n('offline', units)}</strong> ${esc(t('anOffLead').replace('{kw}', sites.reduce((n, s) => n + s.kw, 0)))}</p>
+        <ul class="an-items">
+          ${this._cut('offline', sites).map((s) => `
+          <li><button class="an-item" type="button" data-an-station="${esc(s.id)}">
+            <span class="an-item-main">
+              <span class="an-item-name">${esc(s.name)}</span>
+              <span class="an-item-sub">${esc(t('anOffUnits').replace('{n}', s.off).replace('{all}', s.units))} · ${s.kw} ${esc(t('kwUnit'))}</span>
+            </span>
+            <span class="an-item-val"><small>${esc(t('anOffSince'))}</small>${esc(stationMap._when(s.lastSeen))}</span>
+          </button></li>`).join('')}
+        </ul>${this._more('offline', sites)}` : `<p class="an-note">${esc(t('anOffNone'))}</p>`}
+      </section>`;
+  }
+
+  _cut(list, rows) {
+    return this._expanded?.[list] ? rows : rows.slice(0, this.LIST_ROWS);
+  }
+
+  _more(list, rows) {
+    if (rows.length <= this.LIST_ROWS) return '';
+    const open = this._expanded?.[list];
+    return `<button class="an-btn an-more" type="button" data-an-more="${list}" aria-expanded="${!!open}">${esc(i18n.t(open ? 'anShowLess' : 'anShowAll'))}${open ? '' : ` · ${rows.length}`}</button>`;
+  }
+
+  /** Rows are { id, name, rate 0–1, value? }; the value defaults to the rate as a percentage. */
   _rankList(title, rows, tone) {
     const t = (k) => i18n.t(k);
     if (!rows.length) {
-      return `<section class="an-sec">
-        <h3 class="an-h">${esc(title)}</h3>
+      return `<div>
+        <h4 class="an-h4">${esc(title)}</h4>
         <p class="an-note">${esc(t('anNoRanking'))}</p>
-      </section>`;
+      </div>`;
     }
-    return `<section class="an-sec">
-      <h3 class="an-h">${esc(title)}</h3>
+    return `<div>
+      <h4 class="an-h4">${esc(title)}</h4>
       <ul class="an-list">
         ${rows.map((r) => {
           const pct = Math.round(r.rate * 100);
           return `<li class="an-row">
-            <span class="an-row-name">${esc(r.name)}</span>
+            <span class="an-row-name" title="${esc(r.name)}">${esc(r.name)}</span>
             <span class="an-bar" aria-hidden="true"><i class="an-bar-fill an-bar-fill--${tone}" style="width:${pct}%"></i></span>
-            <span class="an-row-val">${pct}%</span>
+            <span class="an-row-val">${esc(r.value || `${pct}%`)}</span>
           </li>`;
         }).join('')}
       </ul>
-    </section>`;
+    </div>`;
   }
 
-  /** Free-connector trend as an SVG area chart. */
+  /**
+   * Free-connector trend as an SVG area chart. The x axis is time, not point
+   * number, and the line breaks where the app was closed or the network shut:
+   * nothing is drawn for hours nobody observed.
+   */
   _trendChart() {
     const pts = this.trend();
     if (pts.length < 3) return `<p class="an-note">${esc(i18n.t('anCollectingHint'))}</p>`;
 
     const W = 100, H = 34;
-    const max = Math.max(...pts.map((p) => p.free), 1);
-    const min = Math.min(...pts.map((p) => p.free));
-    const span = Math.max(1, max - min);
-    const xy = pts.map((p, i) => {
-      const x = (i / (pts.length - 1)) * W;
-      const y = H - ((p.free - min) / span) * (H - 4) - 2;
-      return `${x.toFixed(2)},${y.toFixed(2)}`;
+    const free = pts.map((p) => p.free);
+    const max = Math.max(...free, 1), min = Math.min(...free);
+    const from = pts[0].t, length = Math.max(1, pts[pts.length - 1].t - from);
+    const at = (p) => [((p.t - from) / length * W).toFixed(2), (H - (p.free - min) / Math.max(1, max - min) * (H - 4) - 2).toFixed(2)];
+    const runs = [];
+    pts.forEach((p, i) => {
+      if (!i || p.t - pts[i - 1].t > this.GAP_MS) runs.push([]);
+      runs[runs.length - 1].push(at(p));
     });
-    const line = `M${xy.join(' L')}`;
-    const area = `${line} L${W},${H} L0,${H} Z`;
-    const first = new Date(pts[0].t), last = new Date(pts[pts.length - 1].t);
-    const hm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const line = runs.map((r) => `M${(r.length > 1 ? r : [r[0], r[0]]).map((xy) => xy.join()).join(' L')}`).join(' ');
+    const area = runs.map((r) => `M${r.map((xy) => xy.join()).join(' L')} L${r[r.length - 1][0]},${H} L${r[0][0]},${H} Z`).join(' ');
+    const hm = (ms) => new Date(ms + 5 * 60 * 60 * 1000).toISOString().slice(11, 16);
+    const last = pts[pts.length - 1];
+    const label = `${i18n.t('anTrendHint')}: ${min}–${max}, ${hm(last.t)} — ${last.free}`;
 
     return `
       <div class="an-chart">
-        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img"
-             aria-label="${esc(i18n.t('anTrendHint'))}">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}">
           <path d="${area}" class="an-area"/>
           <path d="${line}" class="an-line" vector-effect="non-scaling-stroke"/>
         </svg>
         <div class="an-axis">
-          <span>${hm(first)}</span>
+          <span>${hm(from)}</span>
           <span class="an-axis-max">${min}–${max}</span>
-          <span>${hm(last)}</span>
+          <span>${hm(last.t)}</span>
         </div>
       </div>`;
   }
@@ -496,7 +621,7 @@ class StationAnalytics {
     if (!rows.some((r) => r.samples > 0)) {
       return `<p class="an-note">${esc(i18n.t('anCollectingHint'))}</p>`;
     }
-    const nowH = new Date().getHours();
+    const nowH = dushanbeHour(Date.now());
     return `
       <div class="an-hours">
         ${rows.map((r) => {

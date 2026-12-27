@@ -133,8 +133,9 @@ class StationRouter {
           driveDistance: Number.isFinite(distances?.[index]) ? distances[index] : null,
         }))
         .sort((a, b) => {
-          const aTime = a.driveDuration ?? Infinity;
-          const bTime = b.driveDuration ?? Infinity;
+          // Minutes on the road, plus what a weak plug adds (see finder.js).
+          const aTime = (a.driveDuration ?? Infinity) + (a.slowMinutes || 0) * 60;
+          const bTime = (b.driveDuration ?? Infinity) + (b.slowMinutes || 0) * 60;
           return Boolean(a.isClosed) - Boolean(b.isClosed) || aTime - bTime || a.distance - b.distance;
         });
     } finally {

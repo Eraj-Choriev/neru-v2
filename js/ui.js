@@ -222,6 +222,10 @@ class UI {
       if (e.target === this.pkRegionsModal) this.closeParkingRegions();
     });
     this.pkRegionsBody?.addEventListener('click', (e) => {
+      const zone = e.target.closest('[data-zone-id]');
+      if (zone) { window.dispatchEvent(new CustomEvent('parkingZoneRequest', { detail: { id: zone.dataset.zoneId } })); return; }
+      const toggle = e.target.closest('[data-region-toggle], [data-region-all]');
+      if (toggle) { this._toggleRegionList(toggle); return; }
       const option = e.target.closest('[data-region-key]');
       if (!option) return;
       const region = option.dataset.regionKey === '*' ? null : option.dataset.regionKey;
@@ -762,6 +766,7 @@ class UI {
                 </div>
                 <span class="conn-pct ${tone}">${level}<i>%</i></span>
               </div>
+              ${typeof powerMeter !== 'undefined' ? powerMeter.plugHtml(station, c) : ''}
             </div>
           </div>`;
       }
@@ -773,15 +778,6 @@ class UI {
           <span class="conn-state conn-state--busy">${esc(i18n.t('occupied'))}</span>
         </div>`;
     }).join('');
-
-    // Power chip
-    const isFast = station.capacityKw >= 100;
-    const powerChip = station.capacity
-      ? `<span class="power-chip ${isFast ? 'is-fast' : ''}">
-           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-           ${esc(String(station.capacityKw))} ${esc(i18n.t('kwUnit'))}
-         </span>`
-      : '';
 
     const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${station.lat},${station.lng}`;
 
@@ -806,7 +802,6 @@ class UI {
           </div>
           <div class="card-top-right">
             <img src="logo.png" alt="NŪR" class="card-logo" aria-hidden="true">
-            ${powerChip}
           </div>
         </div>
 
@@ -827,6 +822,8 @@ class UI {
             <span class="data-val">${esc(station.tariff)}<span class="unit">${esc(i18n.t('somoniPerKwh'))}</span></span>
           </div>
         </div>
+
+        ${typeof powerMeter !== 'undefined' ? powerMeter.stationHtml(station) : ''}
 
         <div class="card-strip">
           <div class="strip-dots">${stripDots}</div>
@@ -888,79 +885,104 @@ class UI {
 
   renderParkingRegions(regions = parkingAPI.getRegions(), currentRegion = this.currentParkingRegion) {
     this.currentParkingRegion = currentRegion;
-    const selected = regions.find((region) => region.key === currentRegion);
-    const selectedName = selected?.name || i18n.t('pkAllRegions');
-    const selectedStats = selected || parkingAPI.getStats();
+    const t = (k) => i18n.t(k);
+    const selected = regions.flatMap((region) => [region, ...(region.districts || [])]).find((region) => region.key === currentRegion);
+    const selectedName = selected?.name || t('pkAllRegions');
     const locale = ({ tj: 'tg-TJ', ru: 'ru-RU', en: 'en-US' })[i18n.getLang()] || 'ru-RU';
     const number = (value) => new Intl.NumberFormat(locale).format(Number(value) || 0);
+    const selectedZones = number((selected || parkingAPI.getStats()).zones);
 
     if (this.pkRegionCurrent) this.pkRegionCurrent.textContent = selectedName;
-    if (this.pkRegionCount) this.pkRegionCount.textContent = number(selectedStats.zones);
+    if (this.pkRegionCount) this.pkRegionCount.textContent = selectedZones;
     if (this.pkRegionTrigger) {
-      this.pkRegionTrigger.setAttribute('aria-label', `${i18n.t('pkRegionFilter')}: ${selectedName}. ${number(selectedStats.zones)} ${i18n.t('pkZonesLabel')}`);
+      this.pkRegionTrigger.setAttribute('aria-label', `${t('pkRegionFilter')}: ${selectedName}. ${selectedZones} ${t('pkZonesLabel')}`);
       this.pkRegionTrigger.setAttribute('aria-expanded', String(this.pkRegionsModal?.classList.contains('is-open')));
     }
-    this.pkRegionsClose?.setAttribute('aria-label', i18n.t('pkCloseRegions'));
+    this.pkRegionsClose?.setAttribute('aria-label', t('pkCloseRegions'));
 
     if (this.pkRegionsUpdated) {
-      if (parkingAPI.lastFetch) {
-        const time = new Intl.DateTimeFormat('en-GB', {
-          timeZone: 'Asia/Dushanbe', hour: '2-digit', minute: '2-digit',
-        }).format(parkingAPI.lastFetch);
-        this.pkRegionsUpdated.textContent = `${i18n.t('pkRegionUpdated')} ${time}`;
-      } else {
-        this.pkRegionsUpdated.textContent = i18n.t('pkRegionNoUpdate');
-      }
+      const time = parkingAPI.lastFetch && new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Dushanbe', hour: '2-digit', minute: '2-digit',
+      }).format(parkingAPI.lastFetch);
+      this.pkRegionsUpdated.textContent = time ? `${t('pkRegionUpdated')} ${time}` : t('pkRegionNoUpdate');
     }
     if (!this.pkRegionsBody) return;
+    if (!regions.length) {
+      this.pkRegionsBody.innerHTML = `<p class="pk-region-empty">${esc(t('pkRegionEmpty'))}</p>`;
+      return;
+    }
 
     const total = parkingAPI.getStats();
-    const renderOption = (key, name, stats) => {
-      const pressed = currentRegion === key;
-      const dataKey = key === null ? '*' : key;
-      const unmapped = Math.max(0, stats.zones - (stats.mappedZones ?? stats.zones));
-      const label = `${name}. ${number(stats.zones)} ${i18n.t('pkZonesLabel')}; ${number(stats.places)} ${i18n.t('pkPlaces')}; ${number(stats.accessible)} ${i18n.t('pkAccessible')}${unmapped ? `; ${number(unmapped)} ${i18n.t('pkUnmappedShort')}` : ''}.`;
-      const metrics = [
-        ['zones', stats.zones, 'pkZonesLabel'],
-        ['places', stats.places, 'pkPlaces'],
-        ['accessible', stats.accessible, 'pkAccessible'],
-      ].map(([kind, value, labelKey]) => `
-        <span class="pk-region-metric pk-region-metric--${kind}">
-          <strong>${number(value)}</strong><span>${esc(i18n.t(labelKey))}</span>
-        </span>`).join('');
-      return `
-        <button class="pk-region-option${pressed ? ' is-selected' : ''}" type="button"
-                data-region-key="${esc(dataKey)}" aria-pressed="${pressed}" aria-label="${esc(label)}">
-          <span class="pk-region-option-head">
-            <span class="pk-region-option-name">${esc(name)}</span>
-            <span class="pk-region-option-check" aria-hidden="true">
-              <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4 4 8-8"/></svg>
-            </span>
-          </span>
-          <span class="pk-region-option-metrics">${metrics}</span>
-          ${unmapped ? `<span class="pk-region-map-note">${number(unmapped)} ${esc(i18n.t('pkUnmappedShort'))}</span>` : ''}
-        </button>`;
+    const here = typeof geoLocation !== 'undefined' && geoLocation.getPosition();
+    const position = here?.isLocated ? here : null;
+    const away = (meters) => {
+      const d = GeoLocation.formatDistance(meters / 1000);
+      return `${d.value} ${t(d.unit)}`;
     };
 
-    const options = [renderOption(null, i18n.t('pkAllRegions'), total),
-      ...regions.map((region) => renderOption(region.key, region.name, region))].join('');
-    const summary = `
-      <section class="pk-region-summary" aria-label="${esc(i18n.t('pkRegionsTitle'))}">
-        <div class="pk-region-summary-main">
-          <span class="pk-region-summary-value">${number(total.zones)}</span>
-          <span class="pk-region-summary-label">${esc(i18n.t('pkZonesLabel'))}</span>
-        </div>
-        <div class="pk-region-summary-secondary">
-          <span><strong>${number(total.places)}</strong><span>${esc(i18n.t('pkPlaces'))}</span></span>
-          <span><strong>${number(total.accessible)}</strong><span>${esc(i18n.t('pkAccessible'))}</span></span>
-        </div>
-      </section>`;
-    const unmapped = Math.max(0, total.zones - (total.mappedZones ?? total.zones));
-    const dataNote = unmapped
-      ? `<p class="pk-region-data-note">${number(unmapped)} ${esc(i18n.t('pkUnmappedRecords'))}</p>`
-      : '';
-    const empty = regions.length ? '' : `<p class="pk-region-empty">${esc(i18n.t('pkRegionEmpty'))}</p>`;
-    this.pkRegionsBody.innerHTML = `${summary}${dataNote}<h3 class="pk-region-section-title">${esc(i18n.t('pkChooseRegion'))}</h3>${empty}<div class="pk-region-options">${options}</div>`;
+    const row = (key, name, stats, nested = false) => {
+      const pressed = currentRegion === key;
+      const dataKey = esc(key ?? '*');
+      const open = this._openRegion === (key ?? '*');
+      const zones = parkingAPI.listZones(key, position);
+      const facts = [`${number(stats.zones)} ${t('pkZonesShort')}`, `${number(stats.places)} ${t('pkPlacesShort')}`, `${number(stats.accessible)} ${t('pkAccessibleShort')}`];
+      const near = position && zones[0] ? `${t('pkNearestStrip')} ${away(zones[0].meters)}` : '';
+      const shown = open ? (this._regionAll ? zones : zones.slice(0, UI.REGION_ROWS)) : [];
+      const unmapped = Math.max(0, stats.zones - stats.mappedZones);
+      return `
+        <div class="pk-region-row${nested ? ' is-nested' : ''}${pressed ? ' is-selected' : ''}">
+          <button class="pk-region-option" type="button" data-region-key="${dataKey}" aria-pressed="${pressed}">
+            <span class="pk-region-option-name">${esc(name)}${pressed ? `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg>` : ''}</span>
+            <span class="pk-region-facts">${esc(facts.join(' · '))}</span>
+            <span class="pw-meter" aria-hidden="true"><i style="width:${total.places ? Math.max(1, Math.round(stats.places / total.places * 100)) : 0}%"></i></span>
+            ${near ? `<span class="pk-region-facts">${esc(near)}</span>` : ''}
+          </button>
+          <button class="pk-region-toggle" type="button" data-region-toggle="${dataKey}" aria-expanded="${open}" aria-label="${esc(`${t('pkStreets')}: ${name}`)}">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg>
+          </button>
+          ${open ? `
+          <ul class="an-items pk-region-zones">
+            ${shown.map(({ zone, meters }) => `
+            <li><button class="an-item" type="button" data-zone-id="${esc(zone.id)}">
+              <span class="an-item-main">
+                <span class="an-item-name">${esc(zone.address || t('pkPaidZone'))}</span>
+                <span class="an-item-sub">${esc([zone.code, zone.places != null && `${zone.places} ${t('pkPlacesShort')}`, zone.accessiblePlaces && `${zone.accessiblePlaces} ${t('pkAccessibleShort')}`].filter(Boolean).join(' · '))}</span>
+              </span>
+              ${meters == null ? '' : `<span class="an-item-val">${esc(away(meters))}</span>`}
+            </button></li>`).join('')}
+          </ul>
+          ${zones.length > shown.length ? `<button class="an-btn an-more" type="button" data-region-all>${esc(t('anShowAll'))} · ${zones.length}</button>` : ''}
+          ${unmapped ? `<p class="pk-region-map-note">${number(unmapped)} ${esc(t('pkUnmappedRecords'))}</p>` : ''}` : ''}
+        </div>`;
+    };
+
+    const status = parkingAPI.paidStatus(parkingAPI.getZonesForRegion(currentRegion));
+    const statusHtml = status ? `
+      <div class="pk-region-status" data-paid="${status.paid}">
+        <strong>${esc(t(status.paid ? 'pkPaidNow' : 'pkFreeNow'))}${status.until ? ` ${esc(t('pkUntil'))} ${esc(status.until)}` : ''}</strong>
+        <span>${esc(t(status.paid ? 'pkStatusPaid' : 'pkStatusFree').replace('{tariff}', status.tariff).replace('{free}', PARKING.FREE_MINUTES))}</span>
+      </div>` : '';
+
+    this.pkRegionsBody.innerHTML = `
+      ${statusHtml}
+      <div class="pk-region-options">
+        ${row(null, t('pkAllRegions'), total)}
+        ${regions.map((region) => row(region.key, region.name, region) +
+          (region.districts || []).map((district) => row(district.key, district.name, district, true)).join('')).join('')}
+      </div>`;
+  }
+
+  /** Open one region's streets (closing the last), or show all of them. */
+  _toggleRegionList(button) {
+    const key = button.dataset.regionToggle;
+    if (key === undefined) this._regionAll = true;
+    else {
+      this._openRegion = this._openRegion === key ? null : key;
+      this._regionAll = false;
+    }
+    this.renderParkingRegions();
+    const focus = key === undefined ? this._openRegion : key;
+    [...this.pkRegionsBody.querySelectorAll('[data-region-toggle]')].find((b) => b.dataset.regionToggle === focus)?.focus({ preventScroll: true });
   }
 
   openParkingRegions() {
@@ -1105,6 +1127,7 @@ class UI {
       // Commit the closed pose first. A single rAF can land "shown" and
       // "open" in the same style pass, which skips the slide entirely.
       void modal.offsetHeight;
+      modal.querySelectorAll('.an-body').forEach((body) => { body.scrollTop = 0; }); // each visit starts at the top
     }
     modal.classList.add('is-open');
     document.body.classList.add('an-open');
@@ -1242,5 +1265,7 @@ class UI {
     }
   }
 }
+
+UI.REGION_ROWS = 8; // streets listed before "show all"
 
 const ui = new UI();

@@ -12,7 +12,7 @@ const PARKING_URL = 'https://api.parking.dc.tj/api/v1/getMarkerParking';
 // Same-origin relay; see fetchFeed() in js/api.js.
 const PARKING_RELAY = '/api/feed/parking';
 
-const PARKING_CACHE_KEY = 'nur-parking-v2';
+const PARKING_CACHE_KEY = 'nur-parking-v3';
 const PARKING_CACHE_TTL = 24 * 60 * 60 * 1000; // 24h — the list barely changes
 // A country-sized guard keeps valid regional coordinates while rejecting
 // corrupt points such as the feed's old 0.0 placeholders.
@@ -37,6 +37,18 @@ const PARKING = {
 // against every zone on every GPS tick.
 const M_PER_DEG_LAT = 111320;
 const M_PER_DEG_LNG = 111320 * Math.cos(38.56 * Math.PI / 180); // ≈ 87090
+
+/**
+ * A region key is a city ("Душанбе") or one of its districts
+ * ("Душанбе|н. Сино"); null is everywhere. The map, the counters and the list
+ * all filter through here.
+ */
+function zoneInRegion(zone, key) {
+  if (key === null) return true;
+  const [city, district] = String(key).split('|');
+  return String(zone.city || '').trim() === city.trim() &&
+    (district === undefined || String(zone.district || '').trim() === district.trim());
+}
 
 class ParkingAPI {
   constructor() {
@@ -191,7 +203,7 @@ class ParkingAPI {
 
   _readCache({ ignoreTtl = false } = {}) {
     try {
-      for (const key of [PARKING_CACHE_KEY, 'nur-parking-v1']) {
+      for (const key of [PARKING_CACHE_KEY, 'nur-parking-v2', 'nur-parking-v1']) {
         const raw = localStorage.getItem(key);
         if (!raw) continue;
         const parsed = JSON.parse(raw);
@@ -225,50 +237,40 @@ class ParkingAPI {
   }
 
   getZonesForRegion(region = null) {
-    if (region === null) return this.zones;
-    const key = String(region).trim();
-    return this.zones.filter((zone) => String(zone.city || '').trim() === key);
+    return region === null ? this.zones : this.zones.filter((zone) => zoneInRegion(zone, region));
   }
 
+  /** One row per city, with its districts inside, counted over every API record. */
   _aggregateRegionStats(records) {
     const regions = new Map();
+    const count = (map, key, name, raw) => {
+      const row = map.get(key) || { key, name, zones: 0, places: 0, accessible: 0 };
+      map.set(key, row);
+      row.zones += 1;
+      row.places += parseInt(raw?.all_place, 10) || 0;
+      row.accessible += parseInt(raw?.invalid, 10) || 0;
+      return row;
+    };
     for (const raw of records) {
-      const key = String(raw?.city || '').trim();
-      let region = regions.get(key);
-      if (!region) {
-        region = { key, name: key || (typeof i18n !== 'undefined' ? i18n.t('pkUnknownRegion') : 'Other'), zones: 0, places: 0, accessible: 0 };
-        regions.set(key, region);
-      }
-      const places = parseInt(raw?.all_place, 10);
-      const accessible = parseInt(raw?.invalid, 10);
-      region.zones += 1;
-      region.places += Number.isFinite(places) ? places : 0;
-      region.accessible += Number.isFinite(accessible) ? accessible : 0;
+      const city = String(raw?.city || '').trim();
+      const district = String(raw?.zone_name || '').trim();
+      const region = count(regions, city, city || (typeof i18n !== 'undefined' ? i18n.t('pkUnknownRegion') : 'Other'), raw);
+      region._districts ||= new Map();
+      if (district) count(region._districts, `${city}|${district}`, district, raw);
     }
-    return [...regions.values()];
+    return [...regions.values()].map(({ _districts, ...region }) => ({
+      ...region,
+      // A lone district is the city again under another name.
+      districts: _districts.size > 1 ? [..._districts.values()].sort((a, b) => b.zones - a.zones) : [],
+    }));
   }
 
   getStats(region = null) {
-    const key = region === null ? null : String(region).trim();
-    const source = key === null
-      ? this.regionStats
-      : this.regionStats.filter((item) => item.key === key);
-    const mappedZones = this.getZonesForRegion(key).length;
-    if (source.length) {
-      return {
-        zones: source.reduce((sum, item) => sum + item.zones, 0),
-        places: source.reduce((sum, item) => sum + item.places, 0),
-        accessible: source.reduce((sum, item) => sum + item.accessible, 0),
-        mappedZones,
-      };
-    }
-    const zones = this.getZonesForRegion(key);
-    return {
-      zones: zones.length,
-      places: zones.reduce((sum, z) => sum + (z.places || 0), 0),
-      accessible: zones.reduce((sum, z) => sum + (z.accessiblePlaces || 0), 0),
-      mappedZones,
-    };
+    const rows = region === null ? this.regionStats : [this.findRegion(region)].filter(Boolean);
+    const mappedZones = this.getZonesForRegion(region).length;
+    if (!rows.length) return { ...this.getMappedStats(region), mappedZones };
+    const sum = (field) => rows.reduce((n, row) => n + row[field], 0);
+    return { zones: sum('zones'), places: sum('places'), accessible: sum('accessible'), mappedZones };
   }
 
   getMappedStats(region = null) {
@@ -285,12 +287,42 @@ class ParkingAPI {
     const stats = this.regionStats.length
       ? this.regionStats
       : this._aggregateRegionStats(this.zones.map((zone) => ({
-        city: zone.city, all_place: zone.places, invalid: zone.accessiblePlaces,
+        city: zone.city, zone_name: zone.district, all_place: zone.places, invalid: zone.accessiblePlaces,
       })));
-    return stats.map((region) => ({
-      ...region,
-      mappedZones: this.getZonesForRegion(region.key).length,
-    })).sort((a, b) => b.zones - a.zones || a.name.localeCompare(b.name));
+    const mapped = (row) => ({ ...row, mappedZones: this.getZonesForRegion(row.key).length });
+    return stats.map((region) => ({ ...mapped(region), districts: (region.districts || []).map(mapped) }))
+      .sort((a, b) => b.zones - a.zones || a.name.localeCompare(b.name));
+  }
+
+  /** The row of a city or district key, or null. */
+  findRegion(key) {
+    return this.regionStats.flatMap((region) => [region, ...(region.districts || [])]).find((row) => row.key === key) || null;
+  }
+
+  /**
+   * Is parking charged right now? { paid, until, tariff } for a set of zones:
+   * `until` is when that changes. Zones on other hours than the majority are
+   * outvoted — today all 243 share 07:00–22:00.
+   */
+  paidStatus(zones) {
+    const votes = new Map();
+    for (const zone of zones) {
+      const hours = parseSchedule(zone.schedule);
+      if (!hours) continue;
+      const key = JSON.stringify([hours.isOpen, hours.is24 ? null : hours.isOpen ? hours.close : hours.open, zone.tariff]);
+      votes.set(key, (votes.get(key) || 0) + 1);
+    }
+    if (!votes.size) return null;
+    const [paid, until, tariff] = JSON.parse([...votes].sort((a, b) => b[1] - a[1])[0][0]);
+    return { paid, until, tariff };
+  }
+
+  /** Zones of a region for a list: nearest first when we know where the driver is, else largest. */
+  listZones(region, position = null) {
+    const rows = this.getZonesForRegion(region).map((zone) => ({
+      zone, meters: position ? this.distanceToZone(position.lat, position.lng, zone) : null,
+    }));
+    return rows.sort((a, b) => (position ? a.meters - b.meters : (b.zone.places || 0) - (a.zone.places || 0)));
   }
 
   // ── Geometry ──────────────────────────────────────────────────────────────

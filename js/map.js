@@ -308,8 +308,7 @@ class StationMap {
   _syncParking() {
     if (!this.parkingCluster) return;
     const zones = this.parkingVisible
-      ? [...this.zones.values()].filter((zone) => this.parkingRegion === null ||
-        String(zone.city || '').trim() === this.parkingRegion)
+      ? [...this.zones.values()].filter((zone) => this.parkingRegion === null || zoneInRegion(zone, this.parkingRegion))
       : [];
     const signature = JSON.stringify(zones.map(z => [z.id, z.lat, z.lng, z.a, z.b]));
     if (signature === this._parkingSignature) return;
@@ -955,9 +954,11 @@ class StationMap {
   /** "27 дек., 18:40" in Dushanbe time and the app's language. */
   _when(ms) {
     const locale = { tj: 'tg-TJ', ru: 'ru-RU', en: 'en-GB' }[i18n.getLang()] || 'ru-RU';
-    return new Intl.DateTimeFormat(locale, {
-      timeZone: 'Asia/Dushanbe', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
-    }).format(ms);
+    const format = (options) => new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Dushanbe', ...options });
+    const day = format({ dateStyle: 'short' });
+    const time = { hour: '2-digit', minute: '2-digit' };
+    // Today needs no date.
+    return format(day.format(ms) === day.format(Date.now()) ? time : { day: 'numeric', month: 'short', ...time }).format(ms);
   }
 
   buildPopup(station) {
@@ -1070,6 +1071,7 @@ class StationMap {
                 </div>
                 <span class="conn-pct ${tone}">${level}<i>%</i></span>
               </div>
+              ${typeof powerMeter !== 'undefined' ? powerMeter.plugHtml(station, c) : ''}
             </div>
           </div>`;
       }
@@ -1107,10 +1109,6 @@ class StationMap {
         <div class="popup-divider"></div>
 
         <div class="chip-row">
-          <div class="chip chip--power">
-            <span class="chip-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
-            <span class="chip-value">${station.capacityKw ? escHtml(String(station.capacityKw)) + '<span class="unit"> ' + escHtml(i18n.t('kwUnit')) + '</span>' : '—'}</span>
-          </div>
           <div class="chip chip--tariff">
             <span class="chip-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 8.5h3a2 2 0 0 1 0 4h-3v4"/><path d="M9.5 12.5h3.5"/></svg></span>
             <span class="chip-value">${escHtml(station.tariff)}<span class="unit"> ${escHtml(i18n.t('somoniPerKwh'))}</span></span>
@@ -1119,6 +1117,7 @@ class StationMap {
         </div>
 
         ${offlineNote}
+        ${typeof powerMeter !== 'undefined' ? powerMeter.stationHtml(station) : ''}
         ${scheduleRow}
         ${typeof stationAnalytics !== 'undefined' ? stationAnalytics.stationHistoryHtml(station.id) : ''}
         ${connSectionHead}
