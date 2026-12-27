@@ -11,9 +11,60 @@ class StationMap {
     this._icons = new Map();
     this._followUser = false;
     this.trafficEnabled = false;
+    this._statusKey = null; // i18n key of the current map failure
+  }
+
+  /** Tell the app what is wrong with the map; null means it recovered. */
+  _reportStatus(key) {
+    if (key === this._statusKey) return;
+    this._statusKey = key;
+    window.dispatchEvent(new CustomEvent('mapStatus', { detail: { key } }));
+  }
+
+  /**
+   * MapGL's own `error` event. A disabled key is only visible here: the
+   * loader, the style and even the key check still answer 200, and only the
+   * tiles get a 403.
+   */
+  _onMapError(type) {
+    if (type === 'invalidtilekey') {
+      if (this._statusKey !== 'mapUnavailable') {
+        console.error('2GIS rejected the map key (403 on tiles). Check its status and expiry in the 2GIS Platform Manager.');
+      }
+      this._reportStatus('mapUnavailable');
+      setTimeout(() => this._hideSdkKeyNotice()); // the SDK may add it after this handler
+    } else if (type === 'styleloaderror') {
+      this._reportStatus('mapLoadFailed');
+    } else if (type === 'webglcontextlost' || type === 'webgpucontextlost' || type === 'webgpuinitfailed') {
+      this._reportStatus('mapRenderFailed'); // the SDK destroys the map after these
+    }
+  }
+
+  /**
+   * On a bad key MapGL covers the map with an English "contact api@2gis.com"
+   * text meant for developers. Our banner replaces it. Its class names are
+   * hashed per SDK release, so it is found by its text; if the wording ever
+   * changes, the notice simply stays.
+   */
+  _hideSdkKeyNotice() {
+    for (const el of this.container.querySelectorAll('div')) {
+      if (el.childElementCount || !/MapGL key is invalid/i.test(el.textContent)) continue;
+      const wrap = el.parentElement;
+      (wrap.childElementCount === 1 ? wrap : el).style.display = 'none';
+    }
   }
 
   init(containerId = 'map') {
+    try {
+      return this._init(containerId);
+    } catch (error) {
+      // No `mapgl` global: the loader script itself did not arrive.
+      this._reportStatus(typeof mapgl === 'undefined' ? 'mapLoadFailed' : 'mapRenderFailed');
+      throw error;
+    }
+  }
+
+  _init(containerId) {
     this.container = document.getElementById(containerId);
     if (!window.NUR_MAP_CONFIG?.key) {
       throw new Error('2GIS key missing: js/config.js was not generated. Run `node scripts/build-config.mjs` (see .env.example).');
@@ -27,6 +78,10 @@ class StationMap {
       zoomControl: false,
       copyright: 'topRight',
       controlsLayoutPadding: { top: 96, right: 16, bottom: 88, left: 16 },
+    });
+    this.map.on('error', (event) => this._onMapError(event?.type));
+    this.map.on('styleload', () => {
+      if (this._statusKey === 'mapLoadFailed') this._reportStatus(null);
     });
     this._bindTrafficToggle();
     this.stationCluster = this._cluster(false);

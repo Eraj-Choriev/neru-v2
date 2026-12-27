@@ -19,6 +19,50 @@ test('identical station snapshots do not reload the cluster; changed status does
   s.setStationsVisible(false);s.renderStations([station]);assert.equal(loads(),3);
   s.setStationsVisible(true);assert.equal(loads(),4);
 });
+function statusSetup(MapClass,notices=[]) {
+  const events=[];
+  class CustomEvent { constructor(type,init){this.type=type;this.detail=init.detail;} }
+  const c=vm.createContext({console:{error(){}},CustomEvent,setTimeout:fn=>fn(),document:{getElementById:()=>({querySelectorAll:()=>notices})},i18n:{t:k=>k},
+    window:{NUR_MAP_CONFIG:{key:'k',center:[68,38]},dispatchEvent:e=>events.push([e.type,e.detail.key])}});
+  if(MapClass)c.mapgl={Map:MapClass};
+  vm.runInContext(fs.readFileSync('js/map.js','utf8')+';this.subject=stationMap;',c);
+  return {s:c.subject,events};
+}
+test('a rejected 2GIS key is reported once and a later styleload does not hide it',()=>{
+  const handlers={};
+  const {s,events}=statusSetup(class { on(type,fn){handlers[type]=fn;} });
+  s._bindTrafficToggle=()=>{throw Error('stop here')}; // handlers must be bound before anything else
+  assert.throws(()=>s.init('map'),/stop here/);
+  s._statusKey=null;events.length=0;
+  handlers.error({type:'invalidtilekey'});handlers.error({type:'invalidtilekey'});handlers.styleload();
+  assert.deepEqual(events,[['mapStatus','mapUnavailable']]);
+});
+test('the SDK\'s own invalid-key text is hidden without touching the rest of the map',()=>{
+  const handlers={},el=(text,parent,kids=0)=>({textContent:text,parentElement:parent,childElementCount:kids,style:{}});
+  const root=el('',null,3),wrap=el('Your MapGL key is invalid.',root,1);
+  const text=el('Your MapGL key is invalid.',wrap),other=el('2GIS',root);
+  const {s}=statusSetup(class { on(type,fn){handlers[type]=fn;} },[root,wrap,text,other]);
+  s._bindTrafficToggle=()=>{throw Error('stop here')};
+  assert.throws(()=>s.init('map'));handlers.error({type:'invalidtilekey'});
+  assert.equal(wrap.style.display,'none');
+  assert.equal(root.style.display,undefined);assert.equal(other.style.display,undefined);
+});
+test('a failed style clears after a successful one; a lost WebGL context is reported; raster noise is not',()=>{
+  const handlers={};
+  const {s,events}=statusSetup(class { on(type,fn){handlers[type]=fn;} });
+  s._bindTrafficToggle=()=>{throw Error('stop here')};
+  assert.throws(()=>s.init('map'));s._statusKey=null;events.length=0;
+  handlers.error({type:'rasterTileLoadError'});assert.equal(events.length,0);
+  handlers.error({type:'styleloaderror'});handlers.styleload();handlers.error({type:'webglcontextlost'});
+  assert.deepEqual(events.map(e=>e[1]),['mapLoadFailed',null,'mapRenderFailed']);
+});
+test('init still throws, and says whether the loader or the renderer failed',()=>{
+  const missing=statusSetup(null);assert.throws(()=>missing.s.init('map'));
+  assert.deepEqual(missing.events,[['mapStatus','mapLoadFailed']]);
+  const noWebgl=statusSetup(class { constructor(){throw Error('insufficient WebGL support');} });
+  assert.throws(()=>noWebgl.s.init('map'),/WebGL/);
+  assert.deepEqual(noWebgl.events,[['mapStatus','mapRenderFailed']]);
+});
 test('routes use MapGL longitude-first geometry and named bounds; unchanged reroutes reuse shapes',()=>{
   const {s}=setup();const coords=[[38,68],[39,69]];s.drawOSRMRoute(coords,station);
   assert.deepEqual(JSON.parse(JSON.stringify(s.routeLine.options.coordinates)),[[68,38],[69,39]]);

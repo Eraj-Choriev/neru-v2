@@ -83,6 +83,8 @@ test('data warning waits for stale station data and distinguishes feeds',()=>{
  assert.equal(vm.runInContext('app.getDataStatusKey()',c),'parkingUnavailable');
  stationAPI.lastError=new Error('network');
  assert.equal(vm.runInContext('app.getDataStatusKey()',c),'dataUnavailable');
+ vm.runInContext('app._mapStatusKey="mapUnavailable"',c);
+ assert.equal(vm.runInContext('app.getDataStatusKey()',c),'mapUnavailable');
 });
 
 test('a route request locates the user and starts live tracking, even after "find nearest" without consent',async()=>{

@@ -11,6 +11,7 @@ class App {
     this._parkingRegion = null;
     this._recommendationGeneration = 0;
     this._lastGpsWarning = 0;
+    this._mapStatusKey = null; // set by `mapStatus`; outranks stale-feed notices
   }
 
   async init() {
@@ -64,7 +65,8 @@ class App {
     } catch (error) {
       console.error('Init error:', error);
       ui.hideLoading();
-      ui.showToast(i18n.t('errorLoading'), 'error', 5000);
+      // The status banner already explains a map failure.
+      if (!this._mapStatusKey) ui.showToast(i18n.t('errorLoading'), 'error', 5000);
     }
   }
 
@@ -177,6 +179,7 @@ class App {
   }
 
   getDataStatusKey() {
+    if (this._mapStatusKey) return this._mapStatusKey;
     const stationsStale = stationAPI.lastError && (!stationAPI.lastFetch || Date.now() - stationAPI.lastFetch.getTime() >= 90000);
     const parkingStale = parkingAPI.lastError && (!parkingAPI.lastFetch || Date.now() - parkingAPI.lastFetch.getTime() >= PARKING_CACHE_TTL);
     if (stationsStale && parkingStale) return 'dataUnavailable';
@@ -193,9 +196,16 @@ class App {
       banner.hidden = !key;
       if (key) document.getElementById('data-status-text').textContent = i18n.t(key);
     };
+    window.addEventListener('mapStatus', (e) => {
+      this._mapStatusKey = e.detail.key;
+      if (this._mapStatusKey) ui.hideLoading(); // it would cover the banner
+      updateStatus();
+    });
     ['stationsLoaded', 'stationsError', 'parkingLoaded', 'parkingError', 'langchange']
       .forEach(event => window.addEventListener(event, updateStatus));
     document.getElementById('data-retry')?.addEventListener('click', () => {
+      // A failed MapGL instance cannot be revived in place.
+      if (this._mapStatusKey) { location.reload(); return; }
       ui.showLoading('loadingStations', 'loadingStationsDetail');
       this.loadStations().finally(() => ui.hideLoading());
       this.loadParking();

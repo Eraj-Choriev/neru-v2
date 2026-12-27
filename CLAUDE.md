@@ -61,6 +61,8 @@ Each module exposes a global singleton:
 
 **Station spider** (`_openGroup` / `_spiderLayout` / `_closeSpider` in `js/map.js`): tapping a cluster of ≤20 opens its stations as a web around it. The hub is drawn exactly over the WebGL cluster — use the clusterer's own `cluster.clusters.get(id).coordinates`, never the tap's `lngLat` — at the same 43px size and colour, so the two read as one circle. If the web would not fit between the header and the dock the **map pans** and the web opens on `moveend`; the hub is never shifted off its cluster (that was the "two circles" bug). Layout: one ring up to ~14, two rings when that is ≥10px smaller, ring capacity by chord (not arc), markers 36→32→28px as space requires. Motion is WAAPI transform/opacity only.
 
+**Map failures** surface in the `#data-status` banner: `js/map.js` turns MapGL's `error` event (and a throwing `init()`) into a `mapStatus` event carrying an i18n key — `mapUnavailable` (`invalidtilekey`: 2GIS answers 403 on tiles, i.e. the key expired or is blocked, while every other 2GIS request still returns 200), `mapLoadFailed` (loader or style did not arrive) or `mapRenderFailed` (WebGL). It outranks the stale-feed notices, and its Retry reloads the page.
+
 **Theme:** the app is **light-only**. `index.html` hard-codes `data-theme="light"`. There is no theme toggle and no `themechange` event any more.
 
 ## Secrets & config
@@ -78,7 +80,7 @@ Each module exposes a global singleton:
 3. Raw response is normalized via `stationAPI.normalizeStation()` (invalid coordinates → `null`, dropped).
 4. `stationMap.renderStations()` loads markers into the 2GIS clusterer; identical snapshots skip the reload.
 5. "Find Nearest" dispatches `findNearest` → `app.handleFindNearest()` → obtains a current fix and starts the location watch → `stationFinder.findNearestStations()` (exactly `Available` connectors, shortest distance first) → `ui.openSidebar()`. A single OSRM Table request may refine that shortlist by drive duration; distance order remains the fallback.
-6. Inter-module events (`window.dispatchEvent(new CustomEvent(...))`): `findNearest`, `filterChanged`, `langchange`, `stationsLoaded`, `stationsError`, `parkingLoaded`, `parkingError`, `parkingRulesRequest`, `parkingStartRequest`, `routeRequest`, `popupClosed`.
+6. Inter-module events (`window.dispatchEvent(new CustomEvent(...))`): `findNearest`, `filterChanged`, `langchange`, `mapStatus`, `stationsLoaded`, `stationsError`, `parkingLoaded`, `parkingError`, `parkingRulesRequest`, `parkingStartRequest`, `routeRequest`, `popupClosed`.
 7. A route request (`app.handleRouteRequest`) refreshes an aging status snapshot, confirms the chosen connector is still `Available` (or picks another free connector), obtains a fresh location if needed, and **always starts live tracking** before routing. The route panel names the connector ID. The API contains station coordinates only, so the road route ends at the station pin, not an individual socket.
 8. Stations auto-refresh every 30s (`REFRESH_MS`, `js/app.js`). While a route is active, stale GPS fixes are ignored; arrival and off-route detection require two accurate fixes. `app` re-routes after confirmed drift with a 12s minimum, with a 45s safety refresh; route progress is projected locally between requests.
 
