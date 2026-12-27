@@ -429,6 +429,7 @@ class StationMap {
     this.container.parentNode.append(this.card);
     this._setCard(html);
     document.body.classList.add('has-popup');
+    if (typeof stationNotifications !== 'undefined') stationNotifications.dismissNearby();
     this.card.querySelector('.nur-map-close').focus({ preventScroll: true });
     if (this._isPhone() && typeof Drawer !== 'undefined') {
       new Drawer(this.card, { scroller: this.card, onClose: () => this.closePopup() });

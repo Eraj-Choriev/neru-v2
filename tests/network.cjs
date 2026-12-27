@@ -134,6 +134,30 @@ test('a destination that stops being usable is announced once, with a way out', 
   assert.deepEqual(toasts, [['routeTargetBusy', 'findAnother'], ['routeTargetOffline', 'findAnother']]);
 });
 
+test('station cards: one on a phone, nearest first, and "freed up" only when it is true', async () => {
+  const run = async (phone, { open = false } = {}) => {
+    const c = context(['js/geolocation.js', 'js/finder.js', 'js/notifications.js'], {
+      PHONE_QUERY: 'phone', Notification: { permission: 'default' },
+      window: { matchMedia: () => ({ matches: phone }) },
+      document: { body: { classList: { contains: (k) => open && k === 'sidebar-open' } } },
+    });
+    c.cards = [];
+    const near = (id, lat, free) => ({ id, name: id, siteKey: id, lat, lng: 68.77, hasAvailable: free, totalConnectors: 1, connectors: [{ id: 1, isAvailable: free, status: free ? 'Available' : 'Charging' }] });
+    c.list = [near('far', 38.565, true), near('near', 38.561, true), near('mid', 38.563, true)];
+    c.busy = c.list.map((s) => near(s.id, s.lat, false));
+    c.run(`geoLocation.getPosition = () => ({ isLocated: true, lat: 38.56, lng: 68.77 });
+      var stationAPI = { lastFetch: new Date(), lastError: null, getStations: () => list };
+      stationNotifications._showInAppCard = (s, d, key = 'notifTitle') => cards.push(s.id + ':' + key);`);
+    await c.run('stationNotifications.showNearbyNow()');
+    const nearby = c.cards.splice(0).join();
+    c.run('stationNotifications.enabled = true; stationNotifications.seedStates(busy, 38.56, 68.77); stationNotifications.checkStations(list, 38.56, 68.77)');
+    return [nearby, c.cards.join()];
+  };
+  assert.deepEqual(await run(true), ['near:notifNearby', 'near:notifTitle']);
+  assert.deepEqual(await run(false), ['near:notifNearby,mid:notifNearby,far:notifNearby', 'near:notifTitle,mid:notifTitle,far:notifTitle']);
+  assert.equal((await run(true, { open: true }))[0], '', 'silent once the results are open');
+});
+
 test('search: one alphabet for three languages, best match first', () => {
   const c = context(['js/palette.js']);
   for (const word of ['Рӯдакӣ', 'Рудаки', 'Rudaki', 'rūdakī']) assert.equal((c.w = word, c.run('foldText(w)')), 'rudaki');

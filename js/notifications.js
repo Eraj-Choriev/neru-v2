@@ -11,7 +11,11 @@ class StationNotifications {
     this.watchRadiusKm = 1.0;
     this.seeded = false;
     this._stack = null; // #neru-notif-stack DOM container
-    this._MAX_VISIBLE = 3; // max simultaneous cards
+  }
+
+  /** Cards on screen at once. Three of them cover a phone from edge to edge. */
+  _maxVisible() {
+    return typeof PHONE_QUERY !== 'undefined' && window.matchMedia(PHONE_QUERY).matches ? 1 : 3;
   }
 
   // ── Internal logger ───────────────────────────────────────────────────────
@@ -159,7 +163,8 @@ class StationNotifications {
   }
 
   // ── Public: called after user location is obtained (location button tap) ─────
-  // Shows free station cards regardless of whether the bell is toggled.
+  // Shows free station cards regardless of whether the bell is toggled. Nothing
+  // has just "freed up" here, so the cards say "free nearby" instead.
   async showNearbyNow() {
     this._log('log', '📍 showNearbyNow() — location just obtained, scanning for free stations...');
 
@@ -204,10 +209,18 @@ class StationNotifications {
       return;
     }
 
-    // Show up to MAX_VISIBLE cards, nearest first
-    available.slice(0, this._MAX_VISIBLE).forEach(s => {
-      this._showInAppCard(s, s._dist);
+    // The driver has already moved on to a list, a station or a route.
+    if (document.body.classList.contains('sidebar-open') || document.body.classList.contains('has-popup') ||
+        (typeof stationRouter !== 'undefined' && stationRouter.activeRoute)) return;
+
+    available.slice(0, this._maxVisible()).forEach(s => {
+      this._showInAppCard(s, s._dist, 'notifNearby');
     });
+  }
+
+  /** Suggestions give way to whatever the driver opens; real alerts stay. */
+  dismissNearby() {
+    this._stack?.querySelectorAll('.neru-nc[data-title-key="notifNearby"]').forEach((card) => this._dismissCard(card, true));
   }
 
   // ── Immediate check (called right after enabling) ─────────────────────────
@@ -254,7 +267,7 @@ class StationNotifications {
     if (available.length > 0) {
       const nearest = available[0];
       this._log('log', `🎯 Nearest available: "${nearest.name}" at ${nearest._dist.toFixed(2)}km`);
-      this._fire(nearest, nearest._dist);
+      this._fire(nearest, nearest._dist, 'notifNearby');
     } else if (inRadius.length > 0) {
       this._log('log', `📭 ${inRadius.length} station(s) in radius but none have free connectors`);
     } else {
@@ -276,7 +289,7 @@ class StationNotifications {
       return;
     }
 
-    let transitions = 0;
+    const freed = [];
     let checked = 0;
 
     stations.forEach(s => {
@@ -293,33 +306,34 @@ class StationNotifications {
 
       if (prev === false && s.hasAvailable === true) {
         this._log('log', `🎉 TRANSITION: "${s.name}" (id=${s.id}) BUSY → FREE at ${dist.toFixed(2)}km`);
-        this._fire(s, dist);
-        transitions++;
+        freed.push([s, dist]);
       }
 
       this.previousStates.set(key, s.hasAvailable);
     });
 
-    this._log('log', `🔄 checkStations complete — ${checked} stations within radius, ${transitions} busy→free transition(s) found`);
+    freed.sort((a, b) => a[1] - b[1]).slice(0, this._maxVisible()).forEach(([s, dist]) => this._fire(s, dist));
+
+    this._log('log', `🔄 checkStations complete — ${checked} stations within radius, ${freed.length} busy→free transition(s) found`);
   }
 
   // ── Main fire method ──────────────────────────────────────────────────────
-  _fire(station, distKm) {
+  _fire(station, distKm, titleKey = 'notifTitle') {
     this._log('log', `🚀 _fire() for "${station.name}" at ${distKm?.toFixed(2)}km`);
 
     // Primary: in-app card (always works)
-    this._showInAppCard(station, distKm);
+    this._showInAppCard(station, distKm, titleKey);
 
     // Secondary: native OS notification (background only, best-effort)
     if (this.isSupported() && Notification.permission === 'granted') {
-      this._fireNative(station, distKm);
+      this._fireNative(station, distKm, titleKey);
     } else {
       this._log('log', `ℹ️ Native notification skipped (permission="${Notification.permission}")`);
     }
   }
 
   // ── In-app notification card ──────────────────────────────────────────────
-  _showInAppCard(station, distKm) {
+  _showInAppCard(station, distKm, titleKey = 'notifTitle') {
     this._ensureStack();
 
     // Trim oldest card if stack is full
@@ -328,9 +342,7 @@ class StationNotifications {
       .filter((card) => String(card.dataset.stationId) === String(station.id))
       .forEach((card) => this._dismissCard(card, true));
     const visible = this._stack.querySelectorAll('.neru-nc');
-    if (visible.length >= this._MAX_VISIBLE) {
-      this._dismissCard(visible[0], true);
-    }
+    for (let i = 0; i <= visible.length - this._maxVisible(); i++) this._dismissCard(visible[i], true);
 
     const AUTO_DISMISS_MS = 9000;
     const distKmSafe = distKm ?? 0;
@@ -344,6 +356,7 @@ class StationNotifications {
     card.setAttribute('role', 'alert');
     card.setAttribute('aria-live', 'assertive');
     card.dataset.stationId = station.id;
+    card.dataset.titleKey = titleKey;
 
     // Deliberately spare: a status line, the name, one line of facts, one
     // action. The old card carried a logo, a coloured rail, an emoji and two
@@ -364,7 +377,7 @@ class StationNotifications {
       </button>
       <div class="neru-nc-body">
         <span class="neru-nc-eyebrow">
-          <span class="neru-nc-pip" aria-hidden="true"></span>${this._esc(i18n.t('notifTitle'))}
+          <span class="neru-nc-pip" aria-hidden="true"></span>${this._esc(i18n.t(titleKey))}
         </span>
         <span class="neru-nc-title">${this._esc(station.name)}</span>
         <span class="neru-nc-meta">${meta}</span>
@@ -482,13 +495,13 @@ class StationNotifications {
   }
 
   // ── Native OS notification (background fallback) ───────────────────────────
-  _fireNative(station, distKm) {
+  _fireNative(station, distKm, titleKey = 'notifTitle') {
     this._log('log', `📣 Attempting native OS notification for "${station.name}"...`);
 
     const d        = GeoLocation.formatDistance(distKm);
     const connectorId = stationFinder.getRecommendedConnector(station)?.id;
     const targetText = connectorId == null ? '' : ` · ${i18n.t('recommendedConnector')} #${connectorId}`;
-    const title    = `⚡ ${i18n.t('notifTitle')}`;
+    const title    = `⚡ ${i18n.t(titleKey)}`;
     const options  = {
       body: `${station.name}\n${d.value} ${i18n.t(d.unit)}${targetText}`,
       tag: `neru-${station.id}`,
