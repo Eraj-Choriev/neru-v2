@@ -51,8 +51,26 @@ function parseSchedule(str) {
     isOpen,
     open: fmt(h1, m1),
     close: fmt(h2, m2),
+    closesIn: isOpen ? (closeMin - nowMin + 1440) % 1440 : null, // minutes
   };
 }
+
+/**
+ * Put a number into a <number-flow> (js/vendor/number-flow.js): its digits
+ * roll to the new value. Falls back to plain text if the component is absent.
+ */
+function setNumber(el, value, suffix = '') {
+  if (!el) return;
+  const key = `${value}${suffix}`;
+  if (el._shown === key) return; // called on every GPS fix
+  el._shown = key;
+  if (typeof el.update !== 'function' || !Number.isFinite(value)) { el.textContent = key; return; }
+  el.numberSuffix = suffix;
+  el.format = Number.isInteger(value) ? SET_NUMBER_INT : SET_NUMBER_TENTHS;
+  el.update(value);
+}
+const SET_NUMBER_INT = { useGrouping: false };
+const SET_NUMBER_TENTHS = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
 
 /** Walking ETA assuming ~5 km/h. Returns {val, type} where type is 'minSuffix'|'hrSuffix', or null. */
 function walkingEta(km) {
@@ -67,7 +85,6 @@ class UI {
   constructor() {
     this.sidebarOpen = false;
     this.currentFilter = 'all';
-    this.toastTimeout = null;
     this.statsMode = 'ev'; // 'ev' | 'parking'
     this.currentParkingRegion = null;
     this.loadingTimer = null;
@@ -100,6 +117,15 @@ class UI {
         resync: () => this.moveIndicator(seg),
       });
     });
+    // On a phone the results are a sheet: it opens part-way so the map stays
+    // in view, and can be pulled up to read the whole list.
+    this.sidebarDrawer = new Drawer(this.sidebar, {
+      head: this.sidebar.querySelector('.sidebar-header'),
+      scroller: this.sidebarContent,
+      snaps: [0.66, 1],
+      onClose: () => this.closeSidebar(),
+      enabled: () => window.matchMedia(PHONE_QUERY).matches,
+    });
     // Language change re-flows widths — re-measure after DOM updates. The tab
     // lens is sized off its label, so a new language resizes it too.
     window.addEventListener('langchange', () => {
@@ -124,10 +150,6 @@ class UI {
     this.statsTotal = document.getElementById('stat-total');
     this.statsFree = document.getElementById('stat-free');
     this.lastUpdateEl = document.getElementById('last-update');
-    this.loadingOverlay = document.getElementById('loading-overlay');
-    this.loadingTitle = this.loadingOverlay?.querySelector('.loading-title');
-    this.loadingDetail = this.loadingOverlay?.querySelector('.loading-detail');
-    this.toastEl = document.getElementById('toast');
 
     this.filterSeg = document.getElementById('filter-seg');
     this.langSeg = document.getElementById('lang-seg');
@@ -171,13 +193,8 @@ class UI {
     // Filter switcher
     this.filterBtns.forEach((btn) => {
       btn.addEventListener('click', (e) => {
-        this.currentFilter = btn.getAttribute('data-filter');
         this.rippleFromEvent(e, btn);
-        this.setActive(this.filterBtns, btn);
-        this.moveIndicator(this.filterSeg);
-        window.dispatchEvent(new CustomEvent('filterChanged', {
-          detail: { filter: this.currentFilter },
-        }));
+        this.setFilter(btn.dataset.filter);
       });
     });
 
@@ -212,6 +229,7 @@ class UI {
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this.pkRegionsModal?.classList.contains('is-open')) {
+        e.preventDefault();
         this.closeParkingRegions();
       }
     });
@@ -221,7 +239,7 @@ class UI {
     });
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.sidebarOpen) this.closeSidebar();
+      if (e.key === 'Escape' && this.sidebarOpen && !e.defaultPrevented) { e.preventDefault(); this.closeSidebar(); }
     });
 
     window.addEventListener('resize', () => {
@@ -232,9 +250,20 @@ class UI {
 
   }
 
+  setFilter(filter) {
+    if (filter === this.currentFilter) return;
+    this.currentFilter = filter;
+    const btn = [...this.filterBtns].find((b) => b.dataset.filter === filter);
+    if (btn) this.setActive(this.filterBtns, btn);
+    this.moveIndicator(this.filterSeg);
+    window.dispatchEvent(new CustomEvent('filterChanged', { detail: { filter } }));
+  }
+
   setActive(nodeList, activeBtn) {
-    nodeList.forEach((b) => b.classList.remove('is-active'));
-    activeBtn.classList.add('is-active');
+    nodeList.forEach((b) => {
+      b.classList.toggle('is-active', b === activeBtn);
+      b.setAttribute('aria-selected', String(b === activeBtn));
+    });
   }
 
   /**
@@ -621,6 +650,8 @@ class UI {
     this.sidebarOverlay.classList.add('visible');
     document.body.classList.add('sidebar-open');
     this.renderResults(results);
+    this.sidebarContent.scrollTop = 0;
+    this.sidebarDrawer.snapTo(0);
   }
 
   closeSidebar() {
@@ -628,7 +659,10 @@ class UI {
     this.sidebar.classList.remove('open');
     this.sidebarOverlay.classList.remove('visible');
     document.body.classList.remove('sidebar-open');
-    stationMap.clearHighlight();
+    this.sidebar.style.transform = this.sidebar.style.transition = ''; // a dragged sheet slides on from here
+    stationMap.clearSelection();
+    // A route in progress stays drawn; it is not part of the results.
+    if (!stationRouter.activeRoute) stationMap.clearHighlight();
   }
 
   renderResults(results) {
@@ -654,7 +688,7 @@ class UI {
     // Status badge text
     let strip = { cls: 'busy', label: i18n.t('busy') };
     if (station.statusTag === 'freeNow') strip = { cls: 'free', label: i18n.t('freeNow') };
-    else if (station.statusTag === 'soonFree') strip = { cls: 'soon', label: i18n.t('soonFree') };
+    else if (station.statusTag === 'closed') strip = { cls: 'busy', label: i18n.t('stationClosed') };
 
     // Distance + ETA
     const hasRoadDistance = Number.isFinite(station.driveDistance);
@@ -676,7 +710,11 @@ class UI {
       if (sch.is24) {
         scheduleHtml = `<span class="open-now">${esc(i18n.t('open247') || '24/7')}</span>`;
       } else {
-        scheduleHtml = `<span class="open-now">${sch.open}–${sch.close}</span>`;
+        scheduleHtml = station.isClosed
+          ? `<span class="open-closed">${esc(i18n.t('opensAt'))} ${sch.open}</span>`
+          : sch.isOpen && sch.closesIn <= 60
+            ? `<span class="open-soon">${esc(i18n.t('closesAt'))} ${sch.close}</span>`
+            : `<span class="open-now">${sch.open}–${sch.close}</span>`;
       }
     } else if (station.schedule) {
       scheduleHtml = `<span class="open-now">${esc(station.schedule)}</span>`;
@@ -698,7 +736,7 @@ class UI {
         return `
           <div class="conn conn--free ${isTarget ? 'conn--target' : ''}">
             <span class="conn-id" role="img" aria-label="${esc(i18n.t('connector'))} ${esc(c.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Zm6 9v4"/></svg></span>
-            <span class="conn-number" aria-hidden="true">#${esc(c.id)}${isTarget ? `<small class="conn-target-label">${esc(i18n.t('recommendedConnector'))}</small>` : ''}</span>
+            <span class="conn-number" aria-hidden="true">${esc(i18n.t('connectorLabel'))} ${esc(c.id)}${isTarget ? `<small class="conn-target-label">${esc(i18n.t('recommendedConnector'))}</small>` : ''}</span>
             <span class="conn-state">
               <span class="conn-pip" aria-hidden="true"></span>
               ${esc(i18n.t('available'))}
@@ -712,7 +750,7 @@ class UI {
         return `
           <div class="conn conn--charging">
             <span class="conn-id" role="img" aria-label="${esc(i18n.t('connector'))} ${esc(c.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Zm6 9v4"/></svg></span>
-            <span class="conn-number" aria-hidden="true">#${esc(c.id)}</span>
+            <span class="conn-number" aria-hidden="true">${esc(i18n.t('connectorLabel'))} ${esc(c.id)}</span>
             <div class="conn-body">
               <div class="conn-line">
                 <span class="conn-state conn-state--charging">${esc(i18n.t(c.isStarting ? 'startCharging' : 'charging'))}</span>
@@ -730,7 +768,7 @@ class UI {
       return `
         <div class="conn conn--busy">
           <span class="conn-id" role="img" aria-label="${esc(i18n.t('connector'))} ${esc(c.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Zm6 9v4"/></svg></span>
-            <span class="conn-number" aria-hidden="true">#${esc(c.id)}</span>
+            <span class="conn-number" aria-hidden="true">${esc(i18n.t('connectorLabel'))} ${esc(c.id)}</span>
           <span class="conn-state conn-state--busy">${esc(i18n.t('occupied'))}</span>
         </div>`;
     }).join('');
@@ -794,6 +832,8 @@ class UI {
           <span class="strip-text">${station.freeConnectors}/${station.totalConnectors} · ${esc(strip.label)}</span>
         </div>
 
+        ${station.siteUnits > 1 ? `<p class="card-site">${esc(i18n.t('siteFree'))}: <strong>${station.siteFree}/${station.siteTotal}</strong></p>` : ''}
+
         ${typeof stationAnalytics !== 'undefined' ? stationAnalytics.stationHistoryHtml(station.id) : ''}
 
         <div class="conn-list">${connRows}</div>
@@ -819,7 +859,25 @@ class UI {
     // While the map shows parking only, the HUD counts bays. The 30s station
     // refresh must not quietly overwrite it with charger numbers.
     if (this.statsMode === 'parking') return;
-    this._writeStats(stats.total, stats.freeConnectors, stats.totalConnectors - stats.freeConnectors);
+    this._writeStats(stats.total, stats.openFree, stats.totalConnectors - stats.freeConnectors);
+  }
+
+  /** How many stations each filter leaves on the map, on the filter itself. */
+  updateFilterCounts(stations) {
+    this.filterBtns.forEach((btn) => {
+      setNumber(btn.querySelector('.seg-count'), this.applyFilter(stations, btn.dataset.filter).filter((s) => !s.isOffline).length);
+    });
+    this.moveIndicator(this.filterSeg);
+  }
+
+  /** What the live numbers leave out: stations missing from the feed, or shut for the night. */
+  updateNetworkChip({ offline, closed }) {
+    const chip = document.getElementById('offline-chip');
+    if (!chip) return;
+    chip.hidden = !offline && !closed;
+    chip.querySelector('span').textContent = [
+      offline && `${offline} ${i18n.t('chipOffline')}`, closed && `${closed} ${i18n.t('chipClosed')}`,
+    ].filter(Boolean).join(' · ');
   }
 
   updateParkingStats(pstats) {
@@ -921,9 +979,9 @@ class UI {
   }
 
   _writeStats(total, mid, right) {
-    if (this.statsTotal) this.statsTotal.textContent = total;
-    if (this.statsFree)  this.statsFree.textContent  = mid;
-    if (this.statsBusy)  this.statsBusy.textContent  = right;
+    setNumber(this.statsTotal, total);
+    setNumber(this.statsFree, mid);
+    setNumber(this.statsBusy, right);
   }
 
   /**
@@ -982,26 +1040,20 @@ class UI {
     }
   }
 
+  /** Work in progress is a toast too: one place for status, and it can turn into the result. */
   showLoading(titleKey = 'loading', detailKey = 'loadingDetail') {
-    if (!this.loadingOverlay) return;
     clearTimeout(this.loadingTimer);
-    if (this.loadingTitle) {
-      this.loadingTitle.dataset.i18n = titleKey;
-      this.loadingTitle.textContent = i18n.t(titleKey);
-    }
-    if (this.loadingDetail) {
-      this.loadingDetail.dataset.i18n = detailKey;
-      this.loadingDetail.textContent = i18n.t(detailKey);
-    }
-    if (this.loadingOverlay.classList.contains('visible')) return;
-    // Avoid flashing a status panel when a quick request finishes immediately.
-    this.loadingTimer = setTimeout(() => this.loadingOverlay?.classList.add('visible'), 140);
+    const show = () => toaster.show(i18n.t(titleKey), {
+      id: 'loading', type: 'loading', description: i18n.t(detailKey), duration: Infinity,
+    });
+    // Avoid flashing a status when a quick request finishes immediately.
+    this.loadingTimer = setTimeout(show, 140);
   }
 
   hideLoading() {
     clearTimeout(this.loadingTimer);
     this.loadingTimer = null;
-    this.loadingOverlay?.classList.remove('visible');
+    toaster.dismiss('loading');
   }
 
   // ── Bottom sheets (Analytics / History, Parking rules) ──────────────────
@@ -1129,95 +1181,18 @@ class UI {
     });
   }
 
-  /**
-   * The sheet follows the finger: pulled down by its header — or, as on iOS,
-   * by its content once that is scrolled to the top — and released, it
-   * either closes (far or fast enough) or springs back.
-   */
+  /** The sheet follows the finger by its header, or by content already at the top. */
   _bindSheetDrag(modal) {
-    if (modal._dragBound) return;
+    if (modal._drawer) return;
     const card = modal.querySelector('.an-card');
     const head = modal.querySelector('.an-head');
-    const body = modal.querySelector('.an-body');
-    if (!card || !head) return;
-    modal._dragBound = true;
-
-    let startY = 0, dy = 0, t0 = 0;
-    const begin = (y) => { startY = y; dy = 0; t0 = performance.now(); card.style.transition = 'none'; };
-    const follow = (y) => {
-      dy = y - startY;
-      // Upwards it only gives a little (rubber band); downwards it follows.
-      const off = dy >= 0 ? dy : -Math.sqrt(-dy) * 3;
-      card.style.transform = `translate3d(0, ${off}px, 0)`;
-    };
-    const release = () => {
-      const v = dy / Math.max(1, performance.now() - t0); // px per ms
-      if (dy > Math.min(140, card.offsetHeight * 0.25) || (dy > 24 && v > 0.5)) {
-        modal._onDismiss?.();
-      } else {
-        card.style.transition = '';
-        card.style.transform = '';
-      }
-    };
-
-    // Header: pointer events (mouse, pen, touch). touch-action:none in CSS.
-    let id = null;
-    card.addEventListener('pointerdown', (e) => {
-      if (e.button > 0 || e.target.closest('button, a, input, label')) return;
-      if (!e.target.closest('.an-head') && e.clientY - card.getBoundingClientRect().top > 28) return;
-      id = e.pointerId;
-      card.setPointerCapture?.(id);
-      begin(e.clientY);
-    });
-    card.addEventListener('pointermove', (e) => { if (e.pointerId === id) follow(e.clientY); });
-    const up = (e) => { if (e.pointerId !== id) return; id = null; release(); };
-    card.addEventListener('pointerup', up);
-    card.addEventListener('pointercancel', up);
-
-    // Content: a downward pull while already at the top moves the sheet
-    // instead of rubber-banding the list. Touch events, because only a
-    // non-passive touchmove can take the gesture away from the scroller.
-    if (!body) return;
-    let touch = null; // { y, x, dragging }
-    body.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) { touch = null; return; }
-      touch = { y: e.touches[0].clientY, x: e.touches[0].clientX, dragging: false };
-    }, { passive: true });
-    body.addEventListener('touchmove', (e) => {
-      if (!touch) return;
-      const t = e.touches[0];
-      if (!touch.dragging) {
-        const ddy = t.clientY - touch.y;
-        const ddx = Math.abs(t.clientX - touch.x);
-        if (ddy > 6 && ddy > ddx && body.scrollTop <= 0) {
-          touch.dragging = true;
-          begin(t.clientY);
-        } else if (Math.abs(ddy) > 6 || ddx > 6) {
-          touch = null; // an ordinary scroll or a sideways swipe
-          return;
-        } else {
-          return;
-        }
-      }
-      e.preventDefault();
-      follow(t.clientY);
-    }, { passive: false });
-    const touchEnd = () => {
-      if (touch?.dragging) release();
-      touch = null;
-    };
-    body.addEventListener('touchend', touchEnd);
-    body.addEventListener('touchcancel', touchEnd);
+    if (!card || !head) return; // the command menu hangs from the top and has no grabber
+    modal._drawer = new Drawer(card, { head, scroller: modal.querySelector('.an-body'), onClose: () => modal._onDismiss?.() });
   }
 
-  showToast(message, type = 'info', duration = 3000) {
-    if (!this.toastEl) return;
-    clearTimeout(this.toastTimeout);
-    this.toastEl.textContent = message;
-    this.toastEl.className = `toast toast-${type} toast-visible`;
-    this.toastTimeout = setTimeout(() => {
-      this.toastEl.classList.remove('toast-visible');
-    }, duration);
+  /** `extra`: { id, description, action: { label, onClick } } — see js/toast.js. */
+  showToast(message, type = 'info', duration = 3000, extra = {}) {
+    toaster.show(message, { type, duration, ...extra });
   }
 
   showRoutePanel(station, { distance, duration, connectorId = null }) {
@@ -1226,8 +1201,6 @@ class UI {
 
     const destEl = document.getElementById('route-dest');
     const targetEl = document.getElementById('route-target');
-    const distEl = document.getElementById('route-distance');
-    const durEl  = document.getElementById('route-duration');
 
     // Called on every GPS fix while driving: write only what changed, so the
     // live region is not re-announced each second with the same numbers.
@@ -1236,17 +1209,13 @@ class UI {
     set(targetEl, connectorId == null ? '' : `${i18n.t('routeTarget')}: #${connectorId}`);
 
     const f = GeoLocation.formatDistance(distance / 1000);
-    set(distEl, `${f.value} ${i18n.t(f.unit)}`);
+    setNumber(document.getElementById('route-distance'), Number(f.value), ` ${i18n.t(f.unit)}`);
 
     const mins = Math.max(1, Math.round(duration / 60));
-    if (mins < 60) {
-      set(durEl, `${mins} ${i18n.t('minSuffix')}`);
-    } else {
-      const h = Math.floor(mins / 60), m = mins % 60;
-      set(durEl, m
-        ? `${h}${i18n.t('hrSuffix')} ${m}${i18n.t('minSuffix')}`
-        : `${h} ${i18n.t('hrSuffix')}`);
-    }
+    const hoursEl = document.getElementById('route-hours');
+    if (hoursEl) hoursEl.hidden = mins < 60;
+    setNumber(hoursEl, Math.floor(mins / 60), ` ${i18n.t('hrSuffix')}`);
+    setNumber(document.getElementById('route-duration'), mins % 60, ` ${i18n.t('minSuffix')}`);
 
     panel.classList.add('is-active');
   }
@@ -1255,10 +1224,12 @@ class UI {
     document.getElementById('route-panel')?.classList.remove('is-active');
   }
 
-  applyFilter(stations) {
-    switch (this.currentFilter) {
+  /** Switched-off stations have no live state to filter by, so only "all" shows them. */
+  applyFilter(stations, filter = this.currentFilter) {
+    if (filter !== 'all') stations = stations.filter((s) => !s.isOffline);
+    switch (filter) {
       case 'available':
-        return stations.filter((s) => s.hasAvailable);
+        return stations.filter((s) => s.hasAvailable && !s.isClosed);
       // "Fast" is a class of charger, not one exact rating: the feed also
       // carries 118/122/123 kW units that belong with the 120s.
       case '120w':

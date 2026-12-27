@@ -26,9 +26,14 @@ class StationFinder {
   }
 
   /**
-   * List only stations with at least one connector whose live API status is
-   * exactly Available. The connector choice is deterministic when the API
-   * supplies no per-connector location: the naturally lowest available ID.
+   * One recommendation per site, nearest first. A site is a row of separate
+   * units sharing a forecourt ("Амфитеатр №1…№8"), and a list of five units
+   * from the same row is one answer printed five times. The unit named is the
+   * one the active route already leads to, else the one with most free plugs.
+   *
+   * Only connectors whose live status is exactly Available count. Sites that
+   * are closed by their schedule go last: at night the feed still calls their
+   * plugs available, but nobody can charge there.
    */
   findNearestStations(stations, userLat, userLng, limit = 10) {
     if (!Array.isArray(stations) || !Number.isFinite(userLat) || !Number.isFinite(userLng)) {
@@ -36,23 +41,45 @@ class StationFinder {
       return this.results;
     }
 
-    this.results = stations
-      .map((station) => {
-        const recommendedConnector = this.getRecommendedConnector(station);
-        if (!recommendedConnector || !Number.isFinite(station.lat) || !Number.isFinite(station.lng)) return null;
+    const activeRoute = typeof stationRouter !== 'undefined' ? stationRouter.activeRoute : null;
+    const routedId = activeRoute ? String(activeRoute.station?.id) : null;
+    const sites = new Map();
+    for (const station of stations) {
+      if (!Number.isFinite(station.lat) || !Number.isFinite(station.lng)) continue;
+      const key = station.siteKey ?? `#${station.id}`;
+      const site = sites.get(key) || { units: 0, free: 0, total: 0, options: [] };
+      sites.set(key, site);
+      const available = this.getAvailableConnectors(station);
+      site.units++;
+      site.free += available.length;
+      site.total += station.totalConnectors ?? station.connectors?.length ?? 0;
+      if (available.length) site.options.push({ station, available });
+    }
+
+    this.results = [...sites.values()]
+      .filter((site) => site.options.length)
+      .map((site) => {
+        const { station, available } = site.options.sort((a, b) =>
+          (String(b.station.id) === routedId) - (String(a.station.id) === routedId) ||
+          b.available.length - a.available.length ||
+          (b.station.capacityKw || 0) - (a.station.capacityKw || 0) ||
+          this._connectorCollator.compare(String(a.station.name), String(b.station.name)))[0];
         const distance = GeoLocation.distanceBetween(userLat, userLng, station.lat, station.lng);
         return {
           ...station,
           distance,
           distanceFormatted: GeoLocation.formatDistance(distance),
-          availableConnectors: this.getAvailableConnectors(station),
-          recommendedConnector,
-          statusTag: 'freeNow',
+          availableConnectors: available,
+          recommendedConnector: this.getRecommendedConnector(station),
+          statusTag: station.isClosed ? 'closed' : 'freeNow',
+          siteUnits: site.units,
+          siteFree: site.free,
+          siteTotal: site.total,
         };
       })
-      .filter(Boolean)
-      .sort((a, b) => a.distance - b.distance ||
-        b.availableConnectors.length - a.availableConnectors.length ||
+      .sort((a, b) => Boolean(a.isClosed) - Boolean(b.isClosed) ||
+        a.distance - b.distance ||
+        b.siteFree - a.siteFree ||
         (b.capacityKw || 0) - (a.capacityKw || 0))
       .slice(0, limit);
 

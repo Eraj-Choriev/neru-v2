@@ -30,6 +30,7 @@ function setup() {
     CustomEvent: class {},
     i18n: { t: (k) => k, tIn: (_l, k) => k, currentLang: 'ru' },
     ui: { showToast: (m) => toasts.push(m) },
+    toaster: { show: (m) => toasts.push(m), dismiss() {} },
     stationMap: { highlightZone() {}, clearZoneHighlight() {} },
   });
   for (const f of ['js/ui.js', 'js/geolocation.js', 'js/parking.js', 'js/parking-session.js']) {

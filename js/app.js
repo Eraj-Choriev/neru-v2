@@ -18,15 +18,22 @@ class App {
     try {
       // Initialize UI
       ui.init();
+      if (typeof commandPalette !== 'undefined') commandPalette.init();
       ui.showLoading('loadingStations', 'loadingStationsDetail');
       this.bindEvents();
 
       // Start the station request before MapGL setup so the network and map
       // initialization run in parallel instead of one after the other.
       const stationRequest = stationAPI.fetchStations();
+      stationAPI.loadCatalog().then((added) => { if (added && stationAPI.lastFetch) this.renderNetwork(); });
 
-      // Initialize map
-      stationMap.init('map');
+      // Initialize map. Without it (2GIS unreachable, no WebGL) the banner says
+      // so, and search, nearest, routes and the parking meter still work.
+      try {
+        stationMap.init('map');
+      } catch (error) {
+        console.error('Map unavailable:', error);
+      }
       // Refraction for the glass chrome, once the map's own controls exist.
       if (typeof liquidGlass !== 'undefined') liquidGlass.attach();
 
@@ -74,12 +81,8 @@ class App {
     const stations = await stationRequest;
     if (stationAPI.lastFetch && stationAPI.lastFetch !== this._processedSnapshot) {
       this._processedSnapshot = stationAPI.lastFetch;
-      const filtered = ui.applyFilter(stations);
-      // MapGL updates changed markers and the selected card without closing it.
-      stationMap.renderStations(filtered);
-
-      const stats = stationAPI.getStats();
-      ui.updateStats(stats);
+      this.renderNetwork();
+      this.checkRouteTarget();
       ui.updateLastRefresh(stationAPI.lastFetch);
 
       // Fold this poll into the local history, then repaint the panel if open.
@@ -98,6 +101,54 @@ class App {
         }
       }
     }
+  }
+
+  /** Draw what is known now: live stations, and the ones the feed has dropped. */
+  renderNetwork() {
+    const stations = stationAPI.getMapStations();
+    // MapGL updates changed markers and the selected card without closing it.
+    stationMap.renderStations(ui.applyFilter(stations));
+    const stats = stationAPI.getStats();
+    ui.updateStats(stats);
+    ui.updateFilterCounts(stations);
+    ui.updateNetworkChip(stats);
+  }
+
+  /**
+   * The driver is on the way and the destination stops being one: switched
+   * off, closed, or every plug taken. Say it once, with a way out.
+   */
+  checkRouteTarget() {
+    const route = stationRouter.activeRoute;
+    if (!route || route.connectorId == null) { this._routeWarning = null; return; }
+    const station = stationAPI.getStationById(route.station.id);
+    const problem = !station ? null
+      : station.isOffline ? 'routeTargetOffline'
+      : station.isClosed ? 'routeTargetClosed'
+      : station.hasAvailable ? null : 'routeTargetBusy';
+    const warning = problem && `${route.station.id}:${problem}`;
+    if (warning && warning !== this._routeWarning) {
+      ui.showToast(i18n.t(problem), 'warning', 15000, {
+        id: 'route', description: route.station.name,
+        action: { label: i18n.t('findAnother'), onClick: () => this.handleFindNearest() },
+      });
+    }
+    this._routeWarning = warning;
+  }
+
+  /** Open a station from search or the results, whatever mode or filter is on. */
+  showStation(id) {
+    if (ui.sidebarOpen) ui.closeSidebar();
+    if (ui.statsMode === 'parking') this.toggleParking(false, { quiet: true });
+    if (!stationMap.stations.has(String(id))) ui.setFilter('all');
+    stationMap.openStationPopup(id);
+  }
+
+  showZone(id) {
+    if (ui.statsMode !== 'parking') this.toggleParking(true, { quiet: true });
+    const zone = parkingAPI.getZones().find((z) => String(z.id) === String(id));
+    if (this._parkingRegion !== null && String(zone?.city || '').trim() !== this._parkingRegion) this.selectParkingRegion(null);
+    stationMap.openZonePopup(id);
   }
 
   /**
@@ -134,11 +185,14 @@ class App {
     }
   }
 
-  toggleParking(force = null) {
+  toggleParking(force = null, { quiet = false } = {}) {
+    // A search still running for the other layer must not report into this one.
+    this._recommendationGeneration++;
+    ui.hideLoading();
     const zones = parkingAPI.getZones();
     if (!zones.length && force !== false) {
       this._parkingVisible = force === null ? true : !!force;
-      ui.showToast(i18n.t('dataRetrying'), 'info', 3000);
+      ui.showToast(i18n.t('dataRetrying'), 'loading', 3000, { id: 'mode' });
       this.loadParking();
       return;
     }
@@ -162,7 +216,7 @@ class App {
     document.getElementById('pk-toggle')?.classList.toggle('is-active', next);
     document.getElementById('pk-toggle')?.setAttribute('aria-pressed', String(next));
 
-    ui.showToast(i18n.t(next ? 'pkZonesOn' : 'pkZonesOff'), 'info', 2000);
+    if (!quiet) ui.showToast(i18n.t(next ? 'pkZonesOn' : 'pkZonesOff'), 'info', 2000, { id: 'mode' });
   }
 
   selectParkingRegion(region) {
@@ -194,7 +248,11 @@ class App {
       const banner = document.getElementById('data-status');
       if (!banner) return;
       banner.hidden = !key;
-      if (key) document.getElementById('data-status-text').textContent = i18n.t(key);
+      if (key) {
+        const text = document.getElementById('data-status-text');
+        text.dataset.i18n = key; // or the next translation pass restores the generic text
+        text.textContent = i18n.t(key);
+      }
     };
     window.addEventListener('mapStatus', (e) => {
       this._mapStatusKey = e.detail.key;
@@ -281,6 +339,8 @@ class App {
       const statusAge = stationAPI.lastFetch ? Date.now() - stationAPI.lastFetch.getTime() : Infinity;
       const refreshDue = statusAge > 15000;
       if (refreshDue) {
+        // The feed takes seconds to answer; say why nothing is drawn yet.
+        ui.showToast(i18n.t('checkingStatus'), 'loading', 15000, { id: 'route' });
         const snapshotBeforeRefresh = stationAPI.lastFetch;
         const refreshed = await stationAPI.fetchStations().catch(() => null);
         if (stationAPI.lastFetch && stationAPI.lastFetch !== snapshotBeforeRefresh && Array.isArray(refreshed)) {
@@ -289,7 +349,7 @@ class App {
       }
       const latestAge = stationAPI.lastFetch ? Date.now() - stationAPI.lastFetch.getTime() : Infinity;
       if (latestAge > 60000 || (refreshDue && stationAPI.lastError && latestAge > 15000)) {
-        ui.showToast(i18n.t('stationStatusUnavailable'), 'warning', 4500);
+        ui.showToast(i18n.t('stationStatusUnavailable'), 'warning', 4500, { id: 'route' });
         return;
       }
     }
@@ -305,7 +365,7 @@ class App {
     const targetChanged = requestedId != null && !connector;
     if (targetChanged) connector = available[0] || null;
     if (hasConnectorFinder && !connector) {
-      ui.showToast(i18n.t('noAvailableConnectors'), 'warning', 4000);
+      ui.showToast(i18n.t('noAvailableConnectors'), 'warning', 4000, { id: 'route' });
       return;
     }
 
@@ -318,7 +378,7 @@ class App {
     if (!currentPosition.isLocated || currentPosition.ageMs > 30000) {
       const located = await geoLocation.getUserLocation({ highAccuracy: true }).catch(() => null);
       if (!located) {
-        ui.showToast(i18n.t('locationUnavailable'), 'warning', 3500);
+        ui.showToast(i18n.t('locationUnavailable'), 'warning', 3500, { id: 'route' });
         return;
       }
       stationMap.setUserLocation(located.lat, located.lng, { accuracy: geoLocation.userAccuracy, heading: geoLocation.userHeading });
@@ -408,11 +468,13 @@ class App {
 
   /** Fly to the closest paid parking strip and open its card. */
   async handleFindNearestZone() {
+    const generation = this._recommendationGeneration;
     ui.showLoading('findingNearestZone', 'loadingLocationDetail');
     try {
       const loc = await geoLocation
         .getUserLocation({ force: false, maxAgeMs: 30000 })
         .catch(() => null);
+      if (generation !== this._recommendationGeneration) return;
 
       const pos = loc || geoLocation.getPosition();
       if (!pos.isLocated) {
@@ -455,9 +517,12 @@ class App {
     ui.showLoading('findingNearest', 'loadingLocationDetail');
     try {
       const snapshotBeforeFetch = stationAPI.lastFetch;
+      // Auto-refresh keeps the snapshot this fresh anyway, and the feed can
+      // take five seconds. The route request re-checks the plug before driving.
+      const fresh = snapshotBeforeFetch && Date.now() - snapshotBeforeFetch.getTime() < 40000;
       const [loc, fetchedStations] = await Promise.all([
         geoLocation.getUserLocation({ force: false, maxAgeMs: 30000 }).catch(() => null),
-        stationAPI.fetchStations().catch(() => null),
+        fresh ? null : stationAPI.fetchStations().catch(() => null),
       ]);
       if (generation !== this._recommendationGeneration) return;
       if (stationAPI.lastFetch && stationAPI.lastFetch !== snapshotBeforeFetch && Array.isArray(fetchedStations)) {
@@ -496,7 +561,7 @@ class App {
         stationFinder.setResults(results);
         ui.openSidebar(results);
         stationMap.highlightStation(results[0]);
-        ui.showToast(`${i18n.t('bestChoice')}: ${results[0].name}`, 'success');
+        if (results[0].isClosed) ui.showToast(i18n.t('nothingOpen'), 'warning', 5000);
 
         // Show the nearest available connectors immediately, then refine the
         // order with one batched road-time matrix if the public service responds.
@@ -510,7 +575,7 @@ class App {
           stationFinder.setResults(recommendations);
           ui.renderResults(recommendations);
           if (recommendations[0] && String(recommendations[0].id) !== String(results[0].id) &&
-              String(stationMap.popupId) === String(results[0].id)) {
+              stationMap.highlightedId === String(results[0].id)) {
             stationMap.highlightStation(recommendations[0]);
           }
         } catch (_) {
@@ -545,7 +610,7 @@ class App {
 
     btn.classList.remove('is-located');
     btn.classList.add('is-locating');
-    ui.showToast(i18n.t('locating'), 'info', 8000);
+    ui.showToast(i18n.t('locating'), 'loading', 15000, { id: 'location' });
 
     try {
       const pos = await geoLocation.getUserLocation({ force: true, maxAgeMs: 0, highAccuracy: true });
@@ -559,7 +624,7 @@ class App {
       btn.classList.add('is-located');
       btn.classList.add('is-following');
       stationMap.setFollowUser(true);
-      ui.showToast(i18n.t('locationFound'), 'success', 2500);
+      ui.showToast(i18n.t('locationFound'), 'success', 2500, { id: 'location' });
 
       // Begin continuous tracking
       this.startLiveTracking();
@@ -573,7 +638,7 @@ class App {
       const msg = err?.code === 1
         ? i18n.t('locationDenied')
         : i18n.t('locationUnavailable');
-      ui.showToast(msg, 'error', 4000);
+      ui.showToast(msg, 'error', 4000, { id: 'location' });
     }
   }
 
@@ -734,21 +799,18 @@ class App {
   }
 
   handleFilterChanged() {
-    const stations = stationAPI.getStations();
-    stationMap.renderStations(ui.applyFilter(stations));
+    stationMap.renderStations(ui.applyFilter(stationAPI.getMapStations()));
   }
 
   handleLangChange() {
-    const stations = stationAPI.getStations();
-    stationMap.renderStations(ui.applyFilter(stations));
+    this.renderNetwork();
     if (ui.sidebarOpen && stationFinder.getResults().length > 0) {
       ui.renderResults(stationFinder.getResults());
     }
   }
 
   showOnMap(stationId) {
-    ui.closeSidebar();
-    stationMap.openStationPopup(stationId);
+    this.showStation(stationId);
   }
 
   startAutoRefresh() {

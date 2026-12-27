@@ -5,7 +5,7 @@ const fs = require('node:fs');
 function setup() {
   const shapes=[];
   class Shape { constructor(map,options){this.options=options;shapes.push(this);} destroy(){this.destroyed=true;} on(){} }
-  const c=vm.createContext({mapgl:{Polyline:Shape,CircleMarker:Shape},window:{matchMedia:()=>({matches:true})},i18n:{t:k=>k}});
+  const c=vm.createContext({mapgl:{Polyline:Shape,Marker:Shape},window:{matchMedia:()=>({matches:true})},i18n:{t:k=>k}});
   vm.runInContext(fs.readFileSync('js/map.js','utf8')+';this.subject=stationMap;',c);
   const s=c.subject;let loads=0;
   s.stationCluster={load(){loads++;}};s.parkingCluster={load(){}};
@@ -23,7 +23,7 @@ function statusSetup(MapClass,notices=[]) {
   const events=[];
   class CustomEvent { constructor(type,init){this.type=type;this.detail=init.detail;} }
   const c=vm.createContext({console:{error(){}},CustomEvent,setTimeout:fn=>fn(),document:{getElementById:()=>({querySelectorAll:()=>notices})},i18n:{t:k=>k},
-    window:{NUR_MAP_CONFIG:{key:'k',center:[68,38]},dispatchEvent:e=>events.push([e.type,e.detail.key])}});
+    window:{matchMedia:()=>({matches:false}),NUR_MAP_CONFIG:{key:'k',center:[68,38]},dispatchEvent:e=>events.push([e.type,e.detail.key])}});
   if(MapClass)c.mapgl={Map:MapClass};
   vm.runInContext(fs.readFileSync('js/map.js','utf8')+';this.subject=stationMap;',c);
   return {s:c.subject,events};

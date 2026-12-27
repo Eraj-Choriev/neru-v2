@@ -3,6 +3,10 @@
   "outputDirectory": ".",
   "cleanUrls": true,
   "trailingSlash": false,
+  "rewrites": [
+    { "source": "/api/feed/power", "destination": "https://api.parking.dc.tj/api/v1/getMarkerPower" },
+    { "source": "/api/feed/parking", "destination": "https://api.parking.dc.tj/api/v1/getMarkerParking" }
+  ],
   "headers": [
     {
       "source": "/(.*)",
