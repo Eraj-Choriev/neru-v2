@@ -352,20 +352,10 @@ body:has(.route-panel.is-active):has(.pk-session.is-active) .toaster[data-side='
 @media (hover: hover) and (min-width: 769px) { .cmd-foot { display: flex; } }
 
 /* ============================================================
-   STATION CARD — states the feed does not name
+   RESULTS CARD — states the feed does not name
    ============================================================ */
-.popup-dot.status-off { background: #868e9d; }
 .open-now, .open-closed, .open-soon { white-space: nowrap; }
 .open-soon { color: #966307; font-weight: 600; }
-.popup-offline {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: var(--glass-selection);
-  color: var(--text-1);
-  font: 400 13px/1.45 var(--f-body);
-}
-.popup-offline strong { font-weight: 600; }
 .card-site { margin: 0 0 12px; color: var(--text-2); font: 400 13px/1.4 var(--f-body); }
 .card-site strong { color: var(--text-1); }
 .nur-map-grab { display: none; }
@@ -377,10 +367,6 @@ body:has(.route-panel.is-active):has(.pk-session.is-active) .toaster[data-side='
 
 /* Charger filters have nothing to act on while the map shows parking. */
 body[data-mode='parking'] .header #filter-seg.isle { display: none !important; }
-
-/* The answer appears with the card: a staggered entrance left the rows blank
-   for as long as the map kept the main thread busy. */
-.nur-map-card .conn-list .conn { animation: none; }
 
 /* One icon per mode. An earlier `display: grid` had switched both on. */
 .fab .fab-icon--parking, body[data-mode='parking'] .fab .fab-icon--ev { display: none; }
@@ -468,10 +454,8 @@ body[data-mode='parking'] .fab .fab-icon--parking { display: grid; }
     background: rgba(60, 60, 67, 0.3);
   }
   .nur-map-close { top: 8px; right: 8px; }
-  /* The button never waits below the fold of a long connector list. */
   .nur-map-card .popup-content { display: flex; flex-direction: column; }
   .nur-map-card .popup-actions { order: 1; margin: 12px 0 0; }
-  .nur-map-card :is(.conn-section-head, .conn-list, .hist-row) { order: 2; }
   /* What the sheet covers is not there to be tapped through it. */
   body.has-popup :is(.loc-btn, .nur-map-zoom, .traffic-toggle, .install-btn, .offline-chip),
   body.sidebar-open :is(.loc-btn, .nur-map-zoom, .traffic-toggle, .install-btn, .offline-chip) { visibility: hidden; }
@@ -655,4 +639,327 @@ body[data-mode='parking'] .fab .fab-icon--parking { display: grid; }
 .pk-region-empty { margin: 0; padding: 12px 0; color: var(--text-2); font: 400 13px/1.45 var(--f-body); }
 @media (prefers-reduced-motion: reduce) {
   .an-item, .pk-region-option, .pk-region-toggle, .pk-region-toggle svg { transition-duration: 1ms; }
+}
+
+/* ============================================================
+   STATION CARD — "Forest Contrast"
+   ------------------------------------------------------------
+   The one opaque object on the map: a forest header that says which station
+   and whether it is free, warm paper under it for the figures. Scoped to
+   .st-card, so the parking card in the same shell keeps its glass. Markup:
+   StationMap.buildPopup() in js/map.js.
+
+   Small grey text is --st-ink-2, not --st-sage: sage on paper is 3.8:1, below
+   what small type needs, so it is kept for icons. Amber text likewise.
+   ============================================================ */
+.st-card {
+  --st-forest: #073b2b;
+  --st-deep: #0b5139;
+  --st-green: #39b980;
+  --st-mist: #dcebdd;
+  --st-paper: #f7f5ec;
+  --st-ink: #14251e;
+  --st-ink-2: #526057;
+  --st-sage: #738078;
+  --st-busy: #ef5350;
+  --st-amber: #e99a28;
+  --st-amber-ink: #8a5200;
+  --st-line: rgba(20, 37, 30, 0.1);
+  --st-r: 14px;
+  /* Height lines of a hill, fading out before they reach the name. */
+  --st-contour: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='220' fill='none'%3E%3ClinearGradient id='g' gradientUnits='userSpaceOnUse' x1='70' x2='300' y1='0' y2='0'%3E%3Cstop stop-color='%2339B980' stop-opacity='0'/%3E%3Cstop offset='1' stop-color='%2339B980' stop-opacity='.38'/%3E%3C/linearGradient%3E%3Cpath d='M348 30C348 33 342 39 337 41C333 44 327 46 322 46C317 47 310 46 306 44C302 42 299 39 296 35C294 32 290 27 291 23C293 20 299 15 304 14C309 12 317 15 322 16C327 17 330 18 335 20C339 23 347 27 348 30zM375 30C376 37 364 47 355 52C347 56 336 59 326 60C316 61 303 60 295 57C287 54 281 47 276 41C271 34 265 24 268 17C271 11 283 2 292 -1C302 -3 315 1 325 3C335 5 341 7 350 12C358 16 374 23 375 30zM404 30C406 40 387 55 374 63C362 70 344 72 329 73C314 75 296 76 283 72C271 67 260 56 254 46C247 36 239 22 243 11C248 1 265 -12 280 -16C294 -20 314 -14 329 -11C343 -8 353 -4 366 2C378 9 403 20 404 30zM435 30C437 44 412 65 395 75C378 84 353 84 332 86C312 88 287 93 270 87C253 81 238 66 229 52C221 38 212 19 218 5C224 -9 248 -26 267 -31C286 -36 313 -30 332 -26C352 -22 366 -17 383 -7C400 2 433 16 435 30zM466 30C469 48 439 76 417 87C396 99 362 96 336 99C309 101 279 110 256 103C234 97 213 76 203 59C192 41 184 16 192 -1C201 -19 230 -40 254 -46C278 -53 312 -47 336 -42C361 -37 380 -30 402 -18C423 -6 463 12 466 30zM498 30C501 52 467 87 441 101C414 114 372 108 339 111C306 115 270 128 242 121C214 113 185 88 173 66C160 45 155 14 167 -8C178 -29 212 -54 241 -62C270 -71 311 -64 341 -59C371 -54 396 -45 422 -30C448 -15 495 8 498 30zM530 30C533 56 497 100 466 115C434 131 382 120 342 124C302 128 261 147 227 139C193 130 154 100 139 75C125 49 126 11 141 -14C156 -40 193 -68 227 -78C261 -89 309 -83 345 -77C382 -71 414 -61 444 -43C475 -25 526 4 530 30zM562 30C565 61 527 112 491 130C455 148 392 133 346 138C299 142 252 166 212 157C171 148 118 114 103 84C87 54 97 9 116 -21C135 -50 175 -82 214 -94C253 -107 308 -103 350 -96C393 -90 434 -78 469 -57C504 -36 558 -1 562 30zM594 30C597 66 558 124 517 145C476 166 403 148 350 153C296 158 244 185 196 175C148 165 79 128 62 94C44 60 68 7 91 -27C114 -61 156 -95 200 -110C244 -125 306 -124 356 -117C405 -111 456 -97 496 -73C536 -48 590 -6 594 30z' stroke='url(%23g)'/%3E%3C/svg%3E");
+  --st-ease: 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.nur-map-card.st-card {
+  border-radius: 24px;
+  /* One step short of opaque. Behind a fully opaque scroller Chromium skips a
+     rectangle of the map that is not really covered, and the pin with it. */
+  background: rgba(247, 245, 236, 0.996);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: 0 0 0 1px rgba(7, 59, 43, 0.08), 0 4px 12px rgba(7, 59, 43, 0.12), 0 24px 56px -16px rgba(7, 59, 43, 0.4);
+  color: var(--st-ink);
+  font: 500 13px/1.4 var(--f-body);
+  font-variant-numeric: tabular-nums;
+  scrollbar-width: none; /* the pinned buttons already show there is more */
+}
+.st-card::-webkit-scrollbar { display: none; }
+.st-icon { flex: none; width: 1.15em; height: 1.15em; }
+.st-card small { font-size: 12px; font-weight: 600; }
+
+/* ---- Header ---- */
+.st-head {
+  padding: 16px 16px 14px 20px;
+  background: var(--st-forest) var(--st-contour) top right no-repeat;
+  color: #fff;
+}
+.st-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 12px 0 10px;
+  border-radius: 14px;
+  background: var(--st-deep);
+  box-shadow: inset 0 0 0 1px rgba(220, 235, 221, 0.16);
+  font: 700 12px/1 var(--f-body);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.st-status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--st-dot); }
+.st-status[data-state='free'] { --st-dot: var(--st-green); }
+.st-status[data-state='partial'] { --st-dot: var(--st-amber); }
+.st-status[data-state='busy'] { --st-dot: var(--st-busy); }
+.st-status[data-state='off'] { --st-dot: #a3b0a8; }
+.st-name {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 10px;
+  font: 800 22px/1.2 var(--f-body); /* Manrope: the display face has no Cyrillic */
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.st-card .popup-map-number { background: var(--st-mist); color: var(--st-forest); }
+.st-address { margin-top: 4px; color: #c4d8c8; font-size: 13px; overflow-wrap: anywhere; }
+.st-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.st-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px 0 12px;
+  border-radius: 18px;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.st-pill--price { background: var(--st-mist); color: var(--st-forest); }
+.st-pill--price strong { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; }
+.st-pill--price small { color: var(--st-deep); }
+.st-pill--dist { gap: 6px; padding: 0 12px 0 10px; box-shadow: inset 0 0 0 1px rgba(220, 235, 221, 0.28); }
+/* The wordmark cut out of the logo file, so it takes the header's own green. */
+.st-brand {
+  width: 44px;
+  height: 13px;
+  margin: 0 4px 0 auto;
+  background: var(--st-green);
+  -webkit-mask: url(../logo.png) -21px -21px / 85px auto no-repeat;
+  mask: url(../logo.png) -21px -21px / 85px auto no-repeat;
+}
+
+/* ---- Close and ‹ 2 / 8 › live on the header; close stays while it scrolls ---- */
+.st-card .nur-map-close {
+  position: sticky;
+  z-index: 3;
+  top: 8px;
+  display: grid;
+  place-items: center;
+  margin: 8px 8px -52px auto;
+  border-radius: 50%;
+  color: #fff;
+  transition: background-color var(--st-ease);
+}
+.st-card .nur-map-close::before { content: ''; position: absolute; z-index: -1; inset: 4px; border-radius: 50%; background: var(--st-deep); transition: background-color var(--st-ease); }
+.st-card .nur-map-close .st-icon { width: 18px; height: 18px; }
+.st-card .nur-map-close:hover { background: transparent; }
+.st-card .nur-map-close:hover::before { background: #14694c; }
+.st-card .nur-map-close:active { opacity: 1; }
+.st-card .nur-map-close:active::before { background: var(--st-green); }
+.st-card .nur-group-nav {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  right: 52px;
+  gap: 0;
+  margin: 0;
+  color: #fff;
+  font-size: 13px;
+}
+.nur-map-card.st-card .nur-group-nav button { background: transparent; box-shadow: none; color: var(--st-mist); }
+.nur-map-card.st-card .nur-group-nav button:hover { background: var(--st-deep); }
+.st-card :is(.nur-map-close, .nur-group-nav button):focus-visible { outline: 2px solid var(--st-mist); outline-offset: -4px; }
+
+/* ---- Figures ---- */
+.st-body { display: flex; flex-direction: column; gap: 12px; padding: 12px 12px 14px; }
+.st-label { display: flex; align-items: center; gap: 6px; color: var(--st-ink-2); font: 600 12px/1.35 var(--f-body); }
+.st-label .st-icon { color: var(--st-sage); }
+.st-note { color: var(--st-ink-2); font-size: 12px; }
+.st-offline { padding: 12px; border-radius: var(--st-r); background: rgba(20, 37, 30, 0.06); line-height: 1.45; }
+.st-offline strong { font-weight: 700; }
+
+.st-power {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  padding: 10px 12px;
+  border-radius: var(--st-r);
+  background: var(--st-mist);
+}
+.st-power-plug { display: flex; flex-direction: column; padding-right: 8px; }
+.st-power .st-label .st-icon { color: var(--st-deep); }
+.st-kw { margin: auto 0 2px; color: var(--st-forest); font: 800 28px/1.15 var(--f-body); letter-spacing: -0.03em; }
+.st-kw small { font-size: 15px; font-weight: 700; letter-spacing: 0; }
+.st-power-side { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; padding-left: 12px; border-left: 1px solid rgba(11, 81, 57, 0.18); }
+.st-power-side dt { color: var(--st-ink-2); font: 500 12px/1.3 var(--f-body); }
+.st-power-side dd { font: 700 14px/1.3 var(--f-body); }
+
+.st-facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 0 12px; }
+.st-fact + .st-fact { padding-left: 12px; border-left: 1px solid var(--st-line); }
+.st-fact dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin-top: 2px; font: 700 15px/1.4 var(--f-body); }
+.st-fact small { color: var(--st-ink-2); font-weight: 500; }
+/* No history yet: the hours take the row, label left and answer right. */
+.st-fact:only-child { display: flex; grid-column: 1 / -1; align-items: baseline; justify-content: space-between; gap: 12px; }
+.st-fact:only-child dd { margin: 0; }
+.st-open::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--st-dot); vertical-align: 1px; }
+.st-fact .st-open[data-state='open'] { --st-dot: var(--st-green); color: var(--st-deep); }
+.st-fact .st-open[data-state='soon'] { --st-dot: var(--st-amber); color: var(--st-amber-ink); }
+.st-fact .st-open[data-state='closed'] { --st-dot: var(--st-busy); color: #a82f2c; }
+
+/* ---- Plugs ---- */
+.st-plugs ul { display: grid; gap: 8px; }
+.st-plug {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-radius: var(--st-r);
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--st-line), 0 2px 6px rgba(20, 37, 30, 0.05);
+  transition: box-shadow var(--st-ease);
+}
+.st-plug[data-target] { box-shadow: 0 0 0 1.5px var(--st-green), 0 2px 6px rgba(20, 37, 30, 0.05); }
+.st-plug-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--st-mist); color: var(--st-deep); }
+.st-plug-icon .st-icon { width: 20px; height: 20px; }
+.st-plug[data-state='busy'] .st-plug-icon { background: rgba(20, 37, 30, 0.07); color: var(--st-ink-2); }
+.st-plug-id strong { display: block; font: 700 14px/1.3 var(--f-body); letter-spacing: -0.01em; }
+.st-plug-state { display: inline-flex; align-items: center; gap: 4px; font: 600 12px/1.35 var(--f-body); }
+.st-plug[data-state='free'] .st-plug-state { color: var(--st-deep); }
+.st-plug[data-state='charging'] .st-plug-state { color: var(--st-amber-ink); }
+.st-plug[data-state='charging'] .st-plug-state .st-icon { color: var(--st-amber); fill: currentColor; }
+.st-plug[data-state='busy'] .st-plug-state { color: #a82f2c; }
+.st-plug-target { padding: 5px 10px; border-radius: 12px; background: var(--st-mist); color: var(--st-deep); font: 700 11px/1.2 var(--f-body); }
+.st-plug-level { grid-column: 3; font: 800 24px/1 var(--f-body); letter-spacing: -0.03em; }
+
+/* The battery. The notch is 80 %: where the time below runs out. */
+.st-meter { position: relative; grid-column: 1 / -1; height: 6px; border-radius: 3px; background: #e3ebe0; overflow: hidden; }
+.st-meter > i {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--st-green);
+  transform: translateX(calc((var(--level) - 100) * 1%));
+  transition: transform 900ms cubic-bezier(0.4, 0, 0.2, 1);
+  animation: stMeterIn 700ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.st-meter::after { content: ''; position: absolute; top: 0; bottom: 0; left: 80%; width: 2px; background: #fff; }
+@keyframes stMeterIn { from { transform: translateX(-100%); } }
+.st-plug-facts { display: flex; flex-wrap: wrap; grid-column: 1 / -1; justify-content: space-between; gap: 2px 12px; font: 600 13px/1.3 var(--f-body); }
+.st-plug-facts > span { display: inline-flex; align-items: center; gap: 6px; }
+.st-plug-facts > span[hidden] { display: none; }
+.st-plug-facts .st-icon { color: var(--st-sage); }
+.st-plug-facts[data-pending] { color: var(--st-ink-2); font-weight: 500; }
+
+/* ---- Actions: pinned, so the answer is never below the fold ---- */
+.st-actions {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  display: flex;
+  gap: 8px;
+  padding: 0 12px 12px;
+  background: var(--st-paper);
+}
+/* Rows fade out under the pinned buttons: there is more to scroll to. */
+.st-actions::before {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  height: 14px;
+  background: linear-gradient(rgba(247, 245, 236, 0), var(--st-paper));
+  pointer-events: none;
+}
+.st-btn {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--st-r);
+  font: 700 15px/1 var(--f-body);
+  cursor: pointer;
+  transition: background-color var(--st-ease), box-shadow var(--st-ease), transform var(--st-ease);
+}
+.st-btn .st-icon { width: 18px; height: 18px; transition: transform var(--st-ease); }
+.st-btn:active { transform: scale(0.98); }
+.st-btn:focus-visible { outline: 2px solid var(--st-green); outline-offset: 2px; }
+.st-btn--route { background: var(--st-forest); color: #fff; }
+.st-btn--route:active { background: #052c20; }
+.st-btn--route:disabled { background: #e2e6db; color: var(--st-ink-2); cursor: default; transform: none; }
+.st-btn--quiet { background: #fff; box-shadow: inset 0 0 0 1px rgba(11, 81, 57, 0.22); color: var(--st-deep); }
+.st-btn--quiet:active { background: var(--st-mist); }
+.st-btn--icon { flex: 0 0 48px; padding: 0; }
+@media (hover: hover) {
+  .st-plug:hover:not([data-target]) { box-shadow: 0 0 0 1px rgba(11, 81, 57, 0.24), 0 4px 12px rgba(20, 37, 30, 0.08); }
+  .st-btn--route:hover:not(:disabled) { background: var(--st-deep); }
+  .st-btn--route:hover:not(:disabled) .st-icon { transform: translateX(3px); }
+  .st-btn--quiet:hover { background: var(--st-mist); }
+}
+
+/* ---- Phones: the docked sheet ---- */
+@media (max-width: 768px), (max-width: 1024px) and (max-height: 500px) {
+  .nur-map-card.st-card {
+    /* Tall enough for both plugs, as long as the pin keeps a strip of map above. */
+    max-height: max(56dvh, min(64dvh, 540px, calc(100dvh - var(--tools-top) - 44px - var(--dock-height) - var(--dock-bottom) - 100px)));
+    border-radius: 28px;
+  }
+  /* The grabber sits on a forest cap that stays when the header scrolls off. */
+  .st-card .nur-map-grab { z-index: 3; height: 16px; margin: 0; background: var(--st-forest) var(--st-contour) top right no-repeat; }
+  .st-card .nur-map-grab::before { top: 6px; background: rgba(220, 235, 221, 0.4); }
+  .st-card .nur-map-close { top: 12px; margin-top: 0; margin-bottom: -44px; }
+  .st-card .nur-group-nav { top: 16px; }
+  .st-head { padding-top: 8px; background-position: right -16px; } /* one drawing with the cap */
+  .st-body { gap: 10px; }
+  /* Which plug frees up when comes before the opening hours on a small screen. */
+  .st-facts { order: 1; }
+}
+/* Short phones: a smaller header, and the plugs straight under it. */
+@media (max-width: 768px) and (max-height: 700px) {
+  .st-name { margin-top: 6px; font-size: 18px; -webkit-line-clamp: 2; }
+  .st-meta { margin-top: 6px; }
+  .st-pill { height: 32px; }
+  .st-head { padding-bottom: 10px; }
+  .st-power { order: 1; }
+  .st-facts { order: 2; }
+}
+/* On its side: the header is one row, figures left, plugs right. */
+@media (max-width: 1024px) and (max-height: 500px) {
+  .nur-map-card.st-card { max-width: 640px; max-height: calc(100dvh - var(--header-total-h) - var(--dock-bottom) - var(--dock-height) - 16px); }
+  .st-card .nur-map-close { top: 4px; margin-top: -8px; margin-bottom: -36px; }
+  .st-card .nur-group-nav { top: 8px; }
+  .st-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 0 60px 10px 16px; }
+  .st-card:has(.nur-group-nav) .st-head { padding-right: 192px; }
+  .st-name { margin: 0; font-size: 18px; -webkit-line-clamp: 2; }
+  .st-address { display: none; }
+  .st-meta { margin: 0; }
+  .st-pill { height: 32px; }
+  .st-brand { display: none; }
+  .st-body:has(.st-plugs) { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+  .st-plugs { grid-column: 2; grid-row: 1 / span 3; }
+}
+@media (max-width: 359px) {
+  .st-head { padding-left: 16px; }
+  .nur-map-card.st-card .nur-group-nav button { width: 36px; }
+  .st-brand { display: none; }
+  .st-power { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-card *, .st-card *::before { transition-duration: 1ms !important; animation-duration: 1ms !important; }
 }

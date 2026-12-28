@@ -236,14 +236,18 @@ class PowerMeter {
 
   // ── Card pieces (map card and results share them) ───────────────────────
 
+  /** Where expected()'s figure comes from, in words. */
+  basisText(x) {
+    return x.basis !== 'rated'
+      ? `${i18n.t(x.basis === 'measured' ? 'pwMeasured' : 'pwNetwork')}: ${x.n}`
+      : i18n.t('pwRated').replace('{kw}', x.rated).replace('{n}', x.plugs);
+  }
+
   /** The power gauge: what a plug gives, against what is written on the unit. */
   stationHtml(station) {
     const x = this.expected(station);
     if (!x || !x.rated) return '';
     const t = (k) => i18n.t(k);
-    const basis = x.basis !== 'rated'
-      ? `${t(x.basis === 'measured' ? 'pwMeasured' : 'pwNetwork')}: ${x.n}`
-      : t('pwRated').replace('{kw}', x.rated).replace('{n}', x.plugs);
     return `
       <div class="pw" data-basis="${x.basis}">
         <div class="pw-top">
@@ -251,7 +255,7 @@ class PowerMeter {
           <span class="pw-val">≈${x.kw}<small> ${esc(t('pwOf').replace('{kw}', x.rated))}</small></span>
         </div>
         <span class="pw-meter" aria-hidden="true"><i style="width:${Math.min(100, Math.round(x.kw / x.rated * 100))}%"></i></span>
-        <p class="pw-note"><span>${esc(basis)}</span><span>${esc(t('pwTopUp').replace('{kwh}', this.TOP_UP_KWH).replace('{min}', x.minutes))}</span></p>
+        <p class="pw-note"><span>${esc(this.basisText(x))}</span><span>${esc(t('pwTopUp').replace('{kwh}', this.TOP_UP_KWH).replace('{min}', x.minutes))}</span></p>
       </div>`;
   }
 
