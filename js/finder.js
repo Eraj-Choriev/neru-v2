@@ -32,14 +32,15 @@ class StationFinder {
   }
 
   /**
-   * Extra minutes a weak station costs against a normal 60 kW plug, for the
-   * same 30 kWh. Added to the drive, so a slow unit next door gives way to a
+   * Extra minutes a weak station costs against the network's usual plug (60 kW
+   * until that is measured), for the same 30 kWh. Added to the drive, so a slow unit next door gives way to a
    * normal one a few minutes further. Capped: the button says "nearest", and
    * the power is an estimate.
    */
   slowMinutes(station) {
     const kw = this._power(station);
-    return kw > 0 ? Math.min(StationFinder.SLOW_CAP_MIN, Math.max(0, 30 / kw * 60 - 30)) : 0;
+    const usual = (typeof powerMeter !== 'undefined' && powerMeter.network()?.kw) || 60;
+    return kw > 0 ? Math.min(StationFinder.SLOW_CAP_MIN, Math.max(0, (30 / kw - 30 / usual) * 60)) : 0;
   }
 
   /**
