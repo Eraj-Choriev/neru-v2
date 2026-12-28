@@ -182,7 +182,7 @@ class CommandPalette {
       const total = live.reduce((n, s) => n + s.totalConnectors, 0);
       const best = [...(live.length ? live : units)].sort((a, b) => b.freeConnectors - a.freeConnectors || (a.unit ?? 0) - (b.unit ?? 0))[0];
       const km = away(best.lat, best.lng);
-      const kw = Math.max(...units.map((s) => s.capacityKw || 0));
+      const kw = Math.max(0, ...units.map((s) => powerMeter.expected(s)?.kw || 0));
       add({
         group: off ? 'offline' : 'stations',
         icon: off ? 'off' : 'bolt',
@@ -190,7 +190,7 @@ class CommandPalette {
         title: best.siteName,
         sub: [
           best.address && best.address !== best.name && best.address !== best.siteName ? best.address : null,
-          kw ? `${kw} ${t('kwUnit')}` : null, far(km),
+          kw ? `≈${kw} ${t('kwUnit')}` : null, far(km),
         ].filter(Boolean).join(' · '),
         meta: off ? t('stationOffline') : closed ? t('stationClosed') : `${free}/${total}`,
         missing: !off && live.length < units.length ? units.length - live.length : 0,

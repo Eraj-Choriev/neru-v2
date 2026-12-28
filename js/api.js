@@ -91,6 +91,11 @@ class StationCatalog {
   remember(stations, now = Date.now()) {
     const seen = Math.floor(now / 1000);
     let added = false;
+    // One that was here on the last poll and is gone now: store when, or a
+    // reload would report it "last seen" up to an hour early.
+    const live = new Set(stations.map((s) => String(s.id)));
+    const vanished = [...this.entries.values()].some((row) => row[9] === this._lastSeen && !live.has(String(row[0])));
+    this._lastSeen = seen;
     for (const s of stations) {
       const id = String(s.id);
       if (!this.entries.has(id)) added = true;
@@ -100,7 +105,7 @@ class StationCatalog {
     for (const [id, row] of this.entries) {
       if (now - row[9] * 1000 > CATALOG_TTL_MS) this.entries.delete(id);
     }
-    if (added || now - this._savedAt > CATALOG_SAVE_MS) this._save(now);
+    if (added || vanished || now - this._savedAt > CATALOG_SAVE_MS) this._save(now);
   }
 
   _save(now) {

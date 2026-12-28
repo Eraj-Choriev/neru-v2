@@ -549,3 +549,110 @@ body[data-mode='parking'] .fab .fab-icon--parking { display: grid; }
   .toaster, .toast, .toast > *, .sidebar, .nur-map-card, .search-trigger, #neru-notif-stack { transition-duration: 1ms !important; }
   .install-btn::before { animation: none; }
 }
+
+/* ============================================================
+   POWER — what a plug really gives, against the nameplate
+   ============================================================ */
+/* The track is the nameplate, the fill what a car gets of it: a lighter step
+   of one green, so the pair reads as "part of". */
+.pw-meter { display: block; height: 6px; border-radius: 999px; background: rgba(21, 131, 75, 0.16); overflow: hidden; }
+.pw-meter > i { display: block; height: 100%; border-radius: inherit; background: #15834b; }
+.pw { margin: 0 0 12px; }
+.pw-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.pw-label { color: var(--text-2); font: 500 13px/1.3 var(--f-body); }
+.pw-val { color: var(--text-1); font: 650 17px/1.2 var(--f-body); white-space: nowrap; }
+.pw-val small { color: var(--text-2); font: 500 13px/1.2 var(--f-body); }
+.pw-note { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; margin: 6px 0 0; color: var(--text-3); font: 400 12px/1.4 var(--f-body); }
+.conn-power { color: var(--text-1); font: 600 13px/1.3 var(--f-body); font-variant-numeric: tabular-nums; }
+.conn-power.is-pending { color: var(--text-3); font-weight: 400; }
+
+/* ============================================================
+   ANALYTICS
+   ============================================================ */
+.an-h4 { margin: 16px 0 6px; color: var(--text-1); font: 650 13px/1.3 var(--f-body); }
+.an-h4 span { color: var(--text-3); font-weight: 500; }
+.an-cols .an-h4 { margin-top: 0; }
+.an-cols { margin-bottom: 20px; }
+.an-cols--gap { margin: 20px 0 0; }
+.an-lead { margin: 0 0 10px; color: var(--text-2); font: 400 15px/1.3 var(--f-body); }
+.an-lead strong { margin-right: 4px; color: var(--text-1); font: 650 34px/1 var(--f-display); letter-spacing: -0.02em; }
+
+/* One bar, all plugs. Same colours as the rings on the map. */
+.an-split { display: flex; gap: 2px; height: 10px; margin-bottom: 10px; }
+.an-split > i { flex: 0 1 0; min-width: 4px; border-radius: 3px; }
+.an-split > i:first-child { border-radius: 999px 3px 3px 999px; }
+.an-split > i:last-child { border-radius: 3px 999px 999px 3px; }
+.an-split > i:only-child { border-radius: 999px; }
+.an-c--free { background: #15834b; }
+.an-c--starting { background: #d99a2b; }
+.an-c--charging, .an-c--other { background: #c44343; }
+.an-c--other { opacity: 0.55; }
+.an-c--closed { background: #b4bac5; }
+.an-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 14px; padding: 0; list-style: none; color: var(--text-2); font: 400 13px/1.4 var(--f-body); }
+.an-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.an-legend i { width: 10px; height: 10px; border-radius: 3px; }
+.an-legend strong { color: var(--text-1); font-weight: 650; }
+.an-note--box { margin: 0 0 14px; padding: 10px 12px; border-radius: 14px; background: var(--glass-selection); color: var(--text-1); font-size: 13px; }
+.an-note--after { margin-top: 14px; }
+
+/* Tappable rows: a charging car, a missing site, a parking street. */
+.an-items { margin: 0; padding: 0; list-style: none; }
+.an-items > li + li { border-top: 1px solid var(--hair); }
+.an-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.an-item:hover, .an-item:active { background: var(--glass-selection); }
+.an-item:focus-visible, .an-more:focus-visible, .pk-region-option:focus-visible, .pk-region-toggle:focus-visible { outline: 2px solid var(--glass-accent); outline-offset: -2px; }
+.an-item-main { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.an-item-main .pw-meter { height: 4px; margin-top: 4px; }
+.an-item-name { overflow: hidden; color: var(--text-1); font: 550 14px/1.35 var(--f-body); text-overflow: ellipsis; white-space: nowrap; }
+.an-item-sub { color: var(--text-3); font: 400 12px/1.4 var(--f-body); }
+.an-item-val { flex: none; color: var(--text-1); font: 650 14px/1.3 var(--f-body); font-variant-numeric: tabular-nums; text-align: right; }
+.an-item-val small { display: block; color: var(--text-3); font: 400 11px/1.3 var(--f-body); }
+.an-item-val.is-pending { max-width: 96px; color: var(--text-3); font-weight: 400; font-size: 12px; }
+.an-more { min-height: 44px; margin-top: 8px; padding: 0 16px; font-size: 13px; }
+.an-cols .an-row { grid-template-columns: minmax(0, 1fr) 54px minmax(34px, auto); }
+
+/* ============================================================
+   PARKING BY REGION
+   ============================================================ */
+.pk-regions-modal .an-card { width: min(580px, 100%); }
+.pk-region-status { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; padding: 12px 16px; border-radius: 16px; background: rgba(10, 108, 150, 0.12); color: var(--text-1); font: 400 13px/1.4 var(--f-body); }
+.pk-region-status strong { font: 650 17px/1.3 var(--f-body); }
+.pk-region-status[data-paid='false'] { background: rgba(21, 131, 75, 0.13); }
+.pk-region-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; border-radius: 16px; }
+.pk-region-row + .pk-region-row { margin-top: 4px; }
+.pk-region-row.is-nested { margin-left: 16px; }
+.pk-region-row.is-selected { background: var(--glass-selection); }
+.pk-region-option, .pk-region-toggle { border: 0; background: none; color: inherit; cursor: pointer; transition: background-color 200ms cubic-bezier(0.4, 0, 0.2, 1); }
+.pk-region-option { display: flex; flex-direction: column; gap: 4px; min-height: 60px; padding: 10px 12px; border-radius: 16px; text-align: left; }
+.pk-region-option:hover, .pk-region-option:active, .pk-region-toggle:hover, .pk-region-toggle:active { background: var(--glass-selection); }
+.pk-region-option-name { display: flex; align-items: center; gap: 6px; color: var(--text-1); font: 650 15px/1.3 var(--f-body); }
+.pk-region-option-name svg { color: var(--glass-accent); }
+.pk-region-row.is-nested .pk-region-option-name { font-weight: 550; }
+.pk-region-facts { color: var(--text-2); font: 400 13px/1.35 var(--f-body); }
+.pk-regions-modal .pw-meter { height: 4px; background: rgba(10, 108, 150, 0.16); }
+.pk-regions-modal .pw-meter > i { background: #0a6c96; }
+.pk-region-toggle { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--text-2); }
+.pk-region-toggle svg { transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1); }
+.pk-region-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+.pk-region-zones, .pk-region-row > .an-more, .pk-region-map-note { grid-column: 1 / -1; }
+.pk-region-zones { padding: 0 4px 4px; }
+.pk-region-row > .an-more { justify-self: start; margin: 4px 12px 12px; }
+.pk-region-map-note { margin: 0 12px 12px; color: var(--text-3); font: 400 12px/1.4 var(--f-body); }
+.pk-region-empty { margin: 0; padding: 12px 0; color: var(--text-2); font: 400 13px/1.45 var(--f-body); }
+@media (prefers-reduced-motion: reduce) {
+  .an-item, .pk-region-option, .pk-region-toggle, .pk-region-toggle svg { transition-duration: 1ms; }
+}

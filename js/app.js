@@ -26,6 +26,9 @@ class App {
       // initialization run in parallel instead of one after the other.
       const stationRequest = stationAPI.fetchStations();
       stationAPI.loadCatalog().then((added) => { if (added && stationAPI.lastFetch) this.renderNetwork(); });
+      if (typeof powerMeter !== 'undefined') {
+        powerMeter.loadSeed().then((learned) => { if (learned && stationAPI.lastFetch) this.renderNetwork(); });
+      }
 
       // Initialize map. Without it (2GIS unreachable, no WebGL) the banner says
       // so, and search, nearest, routes and the parking meter still work.
@@ -81,6 +84,8 @@ class App {
     const stations = await stationRequest;
     if (stationAPI.lastFetch && stationAPI.lastFetch !== this._processedSnapshot) {
       this._processedSnapshot = stationAPI.lastFetch;
+      // Before drawing: the cards print the power this snapshot implies.
+      if (typeof powerMeter !== 'undefined') powerMeter.observe(stations, stationAPI.lastFetch.getTime());
       this.renderNetwork();
       this.checkRouteTarget();
       ui.updateLastRefresh(stationAPI.lastFetch);
@@ -147,7 +152,7 @@ class App {
   showZone(id) {
     if (ui.statsMode !== 'parking') this.toggleParking(true, { quiet: true });
     const zone = parkingAPI.getZones().find((z) => String(z.id) === String(id));
-    if (this._parkingRegion !== null && String(zone?.city || '').trim() !== this._parkingRegion) this.selectParkingRegion(null);
+    if (this._parkingRegion !== null && zone && !zoneInRegion(zone, this._parkingRegion)) this.selectParkingRegion(null);
     stationMap.openZonePopup(id);
   }
 
@@ -166,7 +171,7 @@ class App {
 
     const zones = await parkingAPI.fetchZones();
     const regions = parkingAPI.getRegions();
-    if (this._parkingRegion !== null && !regions.some((region) => region.key === this._parkingRegion)) {
+    if (this._parkingRegion !== null && !parkingAPI.findRegion(this._parkingRegion)) {
       this._parkingRegion = null;
     }
     ui.renderParkingRegions(regions, this._parkingRegion);
@@ -222,7 +227,7 @@ class App {
   selectParkingRegion(region) {
     const key = region === null ? null : String(region).trim();
     const regions = parkingAPI.getRegions();
-    if (key !== null && !regions.some((item) => item.key === key)) return;
+    if (key !== null && !parkingAPI.findRegion(key)) return;
 
     this._parkingRegion = key;
     stationMap.setParkingRegion(key);
@@ -304,6 +309,10 @@ class App {
     // Parking zones — layer toggle, rules sheet, and routing to a zone
     window.addEventListener('parkingRegionRequest', (e) => {
       this.selectParkingRegion(e.detail?.region ?? null);
+    });
+    window.addEventListener('parkingZoneRequest', (e) => {
+      ui.closeParkingRegions();
+      this.showZone(e.detail.id);
     });
     this.bindTabBar();
     const modeSwitch = document.getElementById('map-mode-seg');

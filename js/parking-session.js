@@ -400,10 +400,8 @@ class ParkingSession {
       this._notify(i18n.t('pkNotifEndTitle'),
         `${zone?.address || ''} · ${clock} · ${summary.cost} ${i18n.t('pkSomoni')}`);
     }
-    parkingVoice.say(summary.cost ? 'pkSayEnded' : 'pkSayEndedFree', {
-      duration: parkingVoice.duration(summary.elapsedMs),
-      cost: summary.cost,
-    });
+    // The time parked is on the screen; the amount is what is worth hearing.
+    parkingVoice.say(summary.cost ? 'pkSayEnded' : 'pkSayEndedFree', { cost: summary.cost });
     if (typeof stationAnalytics !== 'undefined') stationAnalytics.refresh();
   }
 
@@ -728,37 +726,70 @@ class ParkingSession {
 }
 
 // ============================================
-// Voice alerts (Web Speech API)
+// Voice alerts
 // ============================================
 //
 // A driver should not have to look down to learn they are on a paid strip.
-// speechSynthesis is built into every current phone browser, needs no audio
-// files and no network, and speaks the UI language — with two hard limits:
+//
+// The phrases are recordings (assets/voice, made by scripts/build-voice.mjs
+// with a neural voice), one file per whole sentence: nothing is glued together
+// from numbers, so the intonation is right and every phone sounds the same.
+// speechSynthesis — a robot on most iPhones — only steps in for a sentence
+// with no recording, or when the file cannot be played.
 //
 //  - It only speaks while the page is visible. A hidden tab is skipped on
 //    purpose: iOS queues the speech and plays it, stale, when the user comes
 //    back. The OS notification covers the background case.
-//  - No phone ships a Tajik (tg) voice. For Tajik the Russian phrase is spoken
-//    by a Russian voice, which every Dushanbe driver understands; a tg voice,
-//    if one ever appears, is preferred automatically.
+//  - Tajik is spoken in Russian, which every Dushanbe driver understands. The
+//    one public Tajik voice model is licensed for non-commercial use only. A tg
+//    voice on the device, if one ever appears, is used automatically.
 //
-// iOS also refuses speech until the page has spoken once inside a tap, so
-// unlock() is called from the first taps on the parking card.
+// Browsers refuse sound until the page has made some inside a tap, so unlock()
+// runs on the first tap anywhere.
+
+const VOICE_DIR = 'assets/voice';
+const VOICE_VERSION = 1; // bump after re-recording: the files are cached for a month
+// 50 ms of silence, for unlock().
+const VOICE_SILENCE = `data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACA${'gICA'.repeat(133)}`;
 
 class ParkingVoice {
   constructor() {
     this.KEY = 'nur-voice-v1';
     this.enabled = true;
     this._unlocked = false;
+    this._clips = new Map(); // url → promise of a blob URL
+    this._turn = 0;          // the newest alert; older ones still loading give up
     try {
       const saved = localStorage.getItem(this.KEY);
       if (saved === 'off') this.enabled = false;
     } catch (_) {}
   }
 
-  isSupported() {
-    return typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined';
+  /**
+   * Every recorded sentence: file name → [phrase key, its variables]. The
+   * recorder reads this same list, and a test compares the recordings' script
+   * with the current translations.
+   */
+  static clips() {
+    const tariff = PARKING.TARIFF_TJS;
+    const list = {
+      ask: ['pkSayAsk', { tariff, free: PARKING.FREE_MINUTES }],
+      'ask-free': ['pkSayAskFree', {}],
+      started: ['pkSayStarted', {}],
+      'free-over': ['pkSayFreeOver', { tariff }],
+      'paid-start': ['pkSayPaidStart', { tariff }],
+      'close-22': ['pkSayClose', { time: '22:00' }],
+      'ended-free': ['pkSayEndedFree', {}],
+      'voice-on': ['pkSayVoiceOn', {}],
+    };
+    for (let min = 1; min <= 5; min++) list[`hour-${min}`] = ['pkSayHour', { min, tariff }];
+    for (let hours = 1; hours <= 15; hours++) list[`ended-${hours * tariff}`] = ['pkSayEnded', { cost: hours * tariff }];
+    return list;
   }
+
+  _canPlay() { return typeof Audio !== 'undefined' && typeof fetch !== 'undefined'; }
+  _canSpeak() { return typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined'; }
+  isSupported() { return this._canPlay() || this._canSpeak(); }
 
   setEnabled(on) {
     this.enabled = !!on;
@@ -776,9 +807,8 @@ class ParkingVoice {
   }
 
   /**
-   * iOS only lets a page speak after it has spoken inside a tap. The geofence
-   * fires from a GPS callback, never a tap, so the first tap anywhere in the
-   * app primes it.
+   * The geofence fires from a GPS callback, never a tap, so the first tap
+   * anywhere in the app primes the sound.
    */
   bindUnlock() {
     if (!this.isSupported() || typeof document === 'undefined') return;
@@ -791,31 +821,45 @@ class ParkingVoice {
     document.addEventListener('click', once, true);
   }
 
-  /** Must run inside a user gesture to satisfy iOS. Speaks an inaudible blank. */
+  /** Must run inside a user gesture. Plays silence on the element that will speak. */
   unlock() {
-    if (!this.isSupported() || this._unlocked) return;
-    try {
-      const u = new SpeechSynthesisUtterance(' ');
-      u.volume = 0;
-      speechSynthesis.speak(u);
-      this._unlocked = true;
-    } catch (_) {}
+    if (this._unlocked || !this.isSupported()) return;
+    this._unlocked = true;
+    if (this._canPlay()) {
+      this._session('ambient'); // silence must not pause the driver's music
+      this._audio = new Audio(VOICE_SILENCE);
+      Promise.resolve(this._audio.play()).catch(() => {});
+    }
+    if (this._canSpeak()) {
+      try {
+        const u = new SpeechSynthesisUtterance(' ');
+        u.volume = 0;
+        speechSynthesis.speak(u);
+      } catch (_) {}
+    }
+  }
+
+  /** Safari: how our sound mixes with other apps. "transient" lowers their music for the alert. */
+  _session(type) {
+    try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (_) {}
   }
 
   cancel() {
-    try { if (this.isSupported()) speechSynthesis.cancel(); } catch (_) {}
+    this._turn++;
+    this._audio?.pause();
+    try { if (this._canSpeak()) speechSynthesis.cancel(); } catch (_) {}
   }
 
   /**
-   * Which language to speak in, and with which voice. Tajik falls back to
-   * Russian unless the device actually has a Tajik voice.
+   * Which language to speak in, and with which device voice. Tajik falls back
+   * to Russian unless the device actually has a Tajik voice.
    */
   _pick(uiLang) {
     const voices = (() => { try { return speechSynthesis.getVoices() || []; } catch (_) { return []; } })();
-    const find = (code) => voices.find((v) => String(v.lang || '').toLowerCase().replace('_', '-').startsWith(code));
     const ladder = uiLang === 'tj' ? ['tg', 'ru'] : uiLang === 'ru' ? ['ru'] : ['en'];
     for (const code of ladder) {
-      const voice = find(code);
+      const voice = voices.filter((v) => String(v.lang || '').toLowerCase().replace('_', '-').startsWith(code))
+        .sort((a, b) => ParkingVoice.quality(b) - ParkingVoice.quality(a))[0];
       if (voice) return { lang: code === 'tg' ? 'tj' : code, voice };
     }
     // No matching voice listed (Android often lists none until first use):
@@ -824,23 +868,57 @@ class ParkingVoice {
     return { lang, voice: null };
   }
 
+  /** Phones list several voices per language, the robotic ones often first. */
+  static quality(voice) {
+    const name = `${voice.name || ''} ${voice.voiceURI || ''}`.toLowerCase();
+    if (/natural|neural|premium|siri/.test(name)) return 3;
+    if (/enhanced|google|online/.test(name)) return 2;
+    if (/compact|espeak|eloquence|\b(eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley)\b/.test(name)) return 0;
+    return 1;
+  }
+
   say(key, vars = {}, { force = false } = {}) {
     if (!this.isSupported() || (!this.enabled && !force)) return false;
     if (typeof document !== 'undefined' && document.hidden) return false;
 
+    this.cancel(); // a new alert replaces an unfinished one — never a queue of old news
     const { lang, voice } = this._pick(i18n.currentLang);
-    let text = i18n.tIn(lang, key);
-    if (!text || text === key) return false;
-    for (const [k, v] of Object.entries(vars)) text = text.split(`{${k}}`).join(String(v));
+    const clip = lang === 'tj' || !this._canPlay() ? null : Object.entries(ParkingVoice.clips())
+      .find(([, [k, v]]) => k === key && Object.keys(v).every((name) => String(v[name]) === String(vars[name])));
+    if (!clip) return this._speak(lang, voice, key, vars);
 
+    const turn = this._turn;
+    this._play(`${VOICE_DIR}/${lang}/${clip[0]}.mp3?v=${VOICE_VERSION}`, turn)
+      .catch(() => { if (turn === this._turn) this._speak(lang, voice, key, vars); });
+    return true;
+  }
+
+  async _play(url, turn) {
+    // Through fetch, not `src`: media requests ask for byte ranges, which the
+    // service worker's cached copy cannot answer in Safari.
+    if (!this._clips.has(url)) {
+      this._clips.set(url, fetch(url).then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return URL.createObjectURL(await response.blob());
+      }));
+      this._clips.get(url).catch(() => this._clips.delete(url)); // try again next time
+    }
+    const src = await this._clips.get(url);
+    if (turn !== this._turn || document.hidden) return;
+    this._session('transient');
+    this._audio ||= new Audio();
+    this._audio.src = src;
+    await this._audio.play();
+  }
+
+  _speak(lang, voice, key, vars) {
+    if (!this._canSpeak()) return false;
+    const text = ParkingVoice.text(lang, key, vars);
+    if (!text) return false;
     try {
-      // A new alert replaces an unfinished one — never a queue of old news.
-      speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = voice?.lang || { ru: 'ru-RU', en: 'en-US', tj: 'tg-TJ' }[lang];
       if (voice) u.voice = voice;
-      u.rate = 1;
-      u.pitch = 1;
       speechSynthesis.speak(u);
       return true;
     } catch (_) {
@@ -848,29 +926,26 @@ class ParkingVoice {
     }
   }
 
-  /** "1 час 5 минут" — spoken, so units are words with the right plural. */
-  duration(ms) {
-    const { lang } = this._pick(i18n.currentLang);
-    const totalMin = Math.max(1, Math.round(ms / 60000));
-    const h = Math.floor(totalMin / 60);
-    const m = totalMin % 60;
-    const ru = (n, forms) => {
-      const a = n % 100, b = n % 10;
-      if (a >= 11 && a <= 14) return forms[2];
-      if (b === 1) return forms[0];
-      if (b >= 2 && b <= 4) return forms[1];
-      return forms[2];
-    };
-    const unit = {
-      ru: { h: (n) => ru(n, ['час', 'часа', 'часов']), m: (n) => ru(n, ['минута', 'минуты', 'минут']) },
-      en: { h: (n) => (n === 1 ? 'hour' : 'hours'), m: (n) => (n === 1 ? 'minute' : 'minutes') },
-      tj: { h: () => 'соат', m: () => 'дақиқа' },
-    }[lang] || null;
-    if (!unit) return `${totalMin}`;
-    const parts = [];
-    if (h) parts.push(`${h} ${unit.h(h)}`);
-    if (m || !h) parts.push(`${m} ${unit.m(m)}`);
-    return parts.join(' ');
+  /** The sentence as it is said aloud: "через пять минут", "после десяти вечера". */
+  static text(lang, key, vars = {}) {
+    let text = i18n.tIn(lang, key);
+    if (!text || text === key) return '';
+    const spoken = { ...vars };
+    if (vars.min != null) {
+      spoken.min = {
+        ru: ['', 'одну минуту', 'две минуты', 'три минуты', 'четыре минуты', 'пять минут'],
+        en: ['', 'one minute', 'two minutes', 'three minutes', 'four minutes', 'five minutes'],
+      }[lang]?.[vars.min] || `${vars.min} ${{ ru: 'минут', en: 'minutes', tj: 'дақиқа' }[lang]}`;
+    }
+    const evening = /^(1[89]|2[0-3]):00$/.exec(vars.time || '')?.[1];
+    if (evening) {
+      spoken.time = {
+        ru: `${['шести', 'семи', 'восьми', 'девяти', 'десяти', 'одиннадцати'][evening - 18]} вечера`,
+        en: `${evening - 12} PM`,
+      }[lang] || vars.time;
+    }
+    for (const [k, v] of Object.entries(spoken)) text = text.split(`{${k}}`).join(String(v));
+    return text;
   }
 }
 

@@ -8,31 +8,32 @@
 //  - Images / fonts: cache-first (effectively immutable).
 //  - Map tiles + API + analytics: never cached, always straight to network.
 
-const CACHE = 'nur-shell-v72';
+const CACHE = 'nur-shell-v73';
 const SHELL = [
   '/',
   '/index.html',
-  '/css/style.css?v=72',
-  '/css/components.css?v=72',
-  '/js/i18n.js?v=72',
-  '/js/api.js?v=72',
-  '/js/parking.js?v=72',
-  '/js/geolocation.js?v=72',
-  '/js/finder.js?v=72',
-  '/js/config.js?v=72',
-  '/js/vendor/number-flow.js?v=72',
-  '/js/toast.js?v=72',
-  '/js/drawer.js?v=72',
-  '/js/map.js?v=72',
-  '/js/ui.js?v=72',
-  '/js/notifications.js?v=72',
-  '/js/router.js?v=72',
-  '/js/analytics.js?v=72',
-  '/js/parking-session.js?v=72',
-  '/js/palette.js?v=72',
-  '/js/pwa.js?v=72',
-  '/js/glass.js?v=72',
-  '/js/app.js?v=72',
+  '/css/style.css?v=73',
+  '/css/components.css?v=73',
+  '/js/i18n.js?v=73',
+  '/js/api.js?v=73',
+  '/js/power.js?v=73',
+  '/js/parking.js?v=73',
+  '/js/geolocation.js?v=73',
+  '/js/finder.js?v=73',
+  '/js/config.js?v=73',
+  '/js/vendor/number-flow.js?v=73',
+  '/js/toast.js?v=73',
+  '/js/drawer.js?v=73',
+  '/js/map.js?v=73',
+  '/js/ui.js?v=73',
+  '/js/notifications.js?v=73',
+  '/js/router.js?v=73',
+  '/js/analytics.js?v=73',
+  '/js/parking-session.js?v=73',
+  '/js/palette.js?v=73',
+  '/js/pwa.js?v=73',
+  '/js/glass.js?v=73',
+  '/js/app.js?v=73',
   '/logo.png',
   '/assets/icons/icon-192.png',
   '/assets/icons/icon-512.png',
@@ -96,8 +97,8 @@ self.addEventListener('fetch', (event) => {
   const cacheable = (res) =>
     res && res.status === 200 && (res.type === 'basic' || res.type === 'cors');
 
-  // Images / fonts are effectively immutable → cache-first
-  if (/\.(png|jpe?g|svg|webp|ico|gif|woff2?)$/i.test(url.pathname)) {
+  // Images / fonts / recorded phrases are effectively immutable → cache-first
+  if (/\.(png|jpe?g|svg|webp|ico|gif|woff2?|mp3)$/i.test(url.pathname)) {
     event.respondWith(
       caches.match(req).then((cached) =>
         cached ||
