@@ -14,7 +14,9 @@
 // about right for a dozen of them, which is why a station's own figure is the
 // median of several charges and every number is printed with "≈".
 //
-// With no measurement yet the answer is nameplate ÷ plugs, and says so.
+// A station with no charges of its own yet gets the network's typical figure,
+// and with no measurements at all the answer is nameplate ÷ plugs. The card
+// always says which of the three it is.
 
 const POWER_KEY = 'nur-power-v1';
 const POWER_SEED_URL = 'data/station-power.json'; // written by scripts/measure-power.mjs
@@ -29,11 +31,13 @@ class PowerMeter {
     this.GAP_MS = 150000;            // unseen for longer: may be another car by now
     this.TAPER = 80;                 // above this the car slows itself; says nothing about the station
     this.MIN_CHARGES = 3;            // fewer is one car's battery, not the station
+    this.MIN_NETWORK = 30;           // charges before they speak for the whole network
     this.KEEP = 12;                  // charges remembered per station
     this.TTL_S = 45 * 86400;
     this.sessions = new Map();       // "station:plug" → the charge being watched
     this.history = new Map();        // station id → [[kW, neighbour busy 0|1, started (s)], …]
     this._savedAt = 0;
+    this._network = undefined;       // network(), until a charge is added or changes
     try { this.merge(JSON.parse(localStorage.getItem(POWER_KEY))); } catch (_) { /* start empty */ }
   }
 
@@ -53,6 +57,7 @@ class PowerMeter {
       this.history.set(id, [...known, ...fresh].sort((a, b) => a[2] - b[2]).slice(-this.KEEP));
       changed = true;
     }
+    if (changed) this._network = undefined;
     return changed;
   }
 
@@ -138,6 +143,7 @@ class PowerMeter {
       if (rows.length > this.KEEP) rows.shift();
     }
     x.row = row;
+    this._network = undefined;
     return true;
   }
 
@@ -175,15 +181,31 @@ class PowerMeter {
     return use.length >= this.MIN_CHARGES ? { kw: PowerMeter.median(use.map((r) => r[0])), n: use.length } : null;
   }
 
-  /** What a car plugging in here would get: { kw, basis: 'measured'|'rated', n, rated, plugs, minutes }. */
+  /** What a plug delivers across the network: { kw, n }, or null below MIN_NETWORK. */
+  network() {
+    if (this._network === undefined) {
+      const all = [...this.history.values()].flat().map((r) => r[0]);
+      this._network = all.length >= this.MIN_NETWORK ? { kw: PowerMeter.median(all), n: all.length } : null;
+    }
+    return this._network;
+  }
+
+  /** What a car plugging in here would get: { kw, basis: 'measured'|'network'|'rated', n, rated, plugs, minutes }. */
   expected(station) {
     const rated = station.capacityKw || 0;
     const plugs = Math.max(1, station.totalConnectors || station.connectors?.length || 1);
     const busy = (station.connectors || []).some((c) => c.isCharging || c.isStarting);
     const typical = this.typical(station.id, busy);
-    const kw = typical ? typical.kw : Math.round(rated / plugs);
+    const share = Math.round(rated / plugs);
+    const network = typical ? null : this.network();
+    // A small unit cannot give what the network's big ones do.
+    const usual = network && network.kw < share ? network : null;
+    const kw = (typical || usual)?.kw ?? share;
     if (!kw) return null;
-    return { kw, basis: typical ? 'measured' : 'rated', n: typical?.n || 0, rated, plugs, minutes: Math.round(this.TOP_UP_KWH / kw * 60) };
+    return {
+      kw, basis: typical ? 'measured' : usual ? 'network' : 'rated', n: (typical || usual)?.n || 0,
+      rated, plugs, minutes: Math.round(this.TOP_UP_KWH / kw * 60),
+    };
   }
 
   /**
@@ -210,8 +232,8 @@ class PowerMeter {
     const x = this.expected(station);
     if (!x || !x.rated) return '';
     const t = (k) => i18n.t(k);
-    const basis = x.basis === 'measured'
-      ? `${t('pwMeasured')}: ${x.n}`
+    const basis = x.basis !== 'rated'
+      ? `${t(x.basis === 'measured' ? 'pwMeasured' : 'pwNetwork')}: ${x.n}`
       : t('pwRated').replace('{kw}', x.rated).replace('{n}', x.plugs);
     return `
       <div class="pw" data-basis="${x.basis}">

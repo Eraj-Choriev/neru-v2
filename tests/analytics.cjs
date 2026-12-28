@@ -113,6 +113,21 @@ test('a station is judged by several charges; until then by nameplate ÷ plugs',
   assert.equal(JSON.parse(fs.readFileSync('data/station-power.json', 'utf8')).v, 1);
 });
 
+test('a station without its own charges gets the usual power of the network, never more than its share', () => {
+  const c = context(['js/geolocation.js', 'js/finder.js', 'js/power.js']);
+  const charges = (n, kw) => ({ v: 1, st: Object.fromEntries(Array.from({ length: n }, (_, i) => [`n${i}`, [[kw, 0, NOON / 1000 + i]]])) });
+  c.big = station('new', [plug(1), plug(2)]); c.small = station('small', [plug(1), plug(2)], { capacityKw: 58 });
+  const of = (name) => c.run(`(({ kw, basis, n }) => [kw, basis, n].join())(powerMeter.expected(${name}))`);
+  c.few = charges(29, 41); c.many = charges(31, 41); c.now = NOON;
+  c.run('powerMeter.merge(few, now)');
+  assert.equal(of('big'), '60,rated,0', 'too few charges to speak for the network');
+  c.run('powerMeter.merge(many, now)');
+  assert.equal(of('big'), '41,network,31');
+  assert.equal(of('small'), '29,rated,0', 'half of 58 is already less');
+  assert.equal(c.run('stationFinder.slowMinutes(big)'), 0, 'the usual plug is not a slow one');
+  assert.ok(c.run('stationFinder.slowMinutes(small)') > 5);
+});
+
 test('nearest: a weak unit gives way to a normal one a little further, not to one across town', () => {
   const c = context(['js/geolocation.js', 'js/finder.js', 'js/power.js']);
   const at = (id, km, kw) => ({ ...station(id, [plug(1), plug(2)], { capacityKw: kw }), lat: 38.56 + km / 111.32, lng: 68.77 });
