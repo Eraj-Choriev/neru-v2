@@ -128,6 +128,27 @@ test('a station without its own charges gets the usual power of the network, nev
   assert.ok(c.run('stationFinder.slowMinutes(small)') > 5);
 });
 
+test('three charges do not make a station weak: its figure leans on the network until it has more', () => {
+  const c = context(['js/power.js']);
+  const rows = (n, kw, from) => Array.from({ length: n }, (_, i) => [kw, 0, NOON / 1000 + from + i]);
+  c.now = NOON;
+  c.data = { v: 1, st: { ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`n${i}`, rows(6, 42, i * 10)])), few: rows(3, 18, 500), many: rows(12, 18, 600) } };
+  c.run('powerMeter.merge(data, now)');
+  assert.equal(c.run('powerMeter.network().kw'), 42);
+  assert.equal(c.run('powerMeter.typical("few").kw'), 33);
+  assert.equal(c.run('powerMeter.typical("many").kw'), 25);
+  assert.equal(c.run('powerMeter.typical("n1").kw'), 42);
+});
+
+test('the shipped measurements speak for the network', () => {
+  const c = context(['js/power.js']);
+  c.seed = JSON.parse(fs.readFileSync('data/station-power.json', 'utf8'));
+  c.now = Math.max(...Object.values(c.seed.st).flat().map((r) => r[2])) * 1000;
+  assert.equal(c.run('powerMeter.merge(seed, now)'), true);
+  const { kw, n } = c.run('powerMeter.network()');
+  assert.ok(n >= 30 && kw > 20 && kw < 60, `${kw} kW from ${n}`);
+});
+
 test('nearest: a weak unit gives way to a normal one a little further, not to one across town', () => {
   const c = context(['js/geolocation.js', 'js/finder.js', 'js/power.js']);
   const at = (id, km, kw) => ({ ...station(id, [plug(1), plug(2)], { capacityKw: kw }), lat: 38.56 + km / 111.32, lng: 68.77 });

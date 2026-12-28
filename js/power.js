@@ -12,7 +12,8 @@
 //
 // The battery size is the one assumption. It is wrong for any single car and
 // about right for a dozen of them, which is why a station's own figure is the
-// median of several charges and every number is printed with "≈".
+// median of several charges, leaning on the network's while they are few, and
+// every number is printed with "≈".
 //
 // A station with no charges of its own yet gets the network's typical figure,
 // and with no measurements at all the answer is nameplate ÷ plugs. The card
@@ -32,8 +33,10 @@ class PowerMeter {
     this.TAPER = 80;                 // above this the car slows itself; says nothing about the station
     this.MIN_CHARGES = 3;            // fewer is one car's battery, not the station
     this.MIN_NETWORK = 30;           // charges before they speak for the whole network
+    this.PRIOR = 5;                  // the network counts as this many charges in a station's figure
+                                     // (616 charges, 2026-12-28: stations explain 18 % of the spread)
     this.KEEP = 12;                  // charges remembered per station
-    this.TTL_S = 45 * 86400;
+    this.TTL_S = 180 * 86400;        // cabinets rarely change; forgetting means 'nameplate ÷ plugs' again
     this.sessions = new Map();       // "station:plug" → the charge being watched
     this.history = new Map();        // station id → [[kW, neighbour busy 0|1, started (s)], …]
     this._savedAt = 0;
@@ -173,12 +176,19 @@ class PowerMeter {
     };
   }
 
-  /** What this station has been delivering: { kw, n }, or null below MIN_CHARGES. */
-  typical(id, neighbourBusy = null) {
+  /**
+   * What this station has been delivering: { kw, n }, or null below MIN_CHARGES.
+   * Most of the spread between charges is the cars' (their batteries), not the
+   * station's, so a few charges are pulled towards the network's figure, less
+   * and less as the station gathers its own.
+   */
+  typical(id) {
     const rows = this.history.get(String(id)) || [];
-    const same = neighbourBusy === null ? rows : rows.filter((r) => Boolean(r[1]) === neighbourBusy);
-    const use = same.length >= this.MIN_CHARGES ? same : rows;
-    return use.length >= this.MIN_CHARGES ? { kw: PowerMeter.median(use.map((r) => r[0])), n: use.length } : null;
+    if (rows.length < this.MIN_CHARGES) return null;
+    const own = PowerMeter.median(rows.map((r) => r[0]));
+    const network = this.network();
+    const kw = network ? (rows.length * own + this.PRIOR * network.kw) / (rows.length + this.PRIOR) : own;
+    return { kw: Math.round(kw), n: rows.length };
   }
 
   /** What a plug delivers across the network: { kw, n }, or null below MIN_NETWORK. */
@@ -194,8 +204,7 @@ class PowerMeter {
   expected(station) {
     const rated = station.capacityKw || 0;
     const plugs = Math.max(1, station.totalConnectors || station.connectors?.length || 1);
-    const busy = (station.connectors || []).some((c) => c.isCharging || c.isStarting);
-    const typical = this.typical(station.id, busy);
+    const typical = this.typical(station.id);
     const share = Math.round(rated / plugs);
     const network = typical ? null : this.network();
     // A small unit cannot give what the network's big ones do.
