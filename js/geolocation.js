@@ -6,6 +6,8 @@
 const DEFAULT_LAT = 38.5598;
 const DEFAULT_LNG = 68.7738;
 
+const KEEP_FIX_MS = 10 * 60000;
+
 class GeoLocation {
   constructor() {
     this.userLat = null;
@@ -44,7 +46,10 @@ class GeoLocation {
       };
 
       const onError = (err) => {
-        this.isLocated = false;
+        // No new fix is no reason to forget a recent one: it still ranks the
+        // stations around correctly. Only a refusal (code 1) or age ends it.
+        const age = Date.now() - (this._lastLocatedAt || 0);
+        if (err?.code === 1 || age > KEEP_FIX_MS) this.isLocated = false;
         reject(err);
       };
 

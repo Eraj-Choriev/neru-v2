@@ -1065,12 +1065,12 @@ class StationMap {
               <div class="conn-line">
                 <span class="conn-state conn-state--charging"><svg class="conn-state-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 13h6l-1 9 11-13h-7z"/></svg>${escHtml(i18n.t(c.isStarting ? 'startCharging' : 'charging'))}</span>
               </div>
-              <div class="conn-gauge">
+              ${level ? `<div class="conn-gauge">
                 <div class="conn-meter" role="progressbar" aria-valuenow="${level}" aria-valuemin="0" aria-valuemax="100" aria-label="${escHtml(i18n.t('chargeLabel'))}">
                   <span class="conn-meter-fill ${tone}" style="width:${level}%"></span>
                 </div>
                 <span class="conn-pct ${tone}">${level}<i>%</i></span>
-              </div>
+              </div>` : '' /* the feed does not always know the level; that is not 0 % */}
               ${typeof powerMeter !== 'undefined' ? powerMeter.plugHtml(station, c) : ''}
             </div>
           </div>`;

@@ -60,6 +60,17 @@ test('power follows a car that slows down, and never exceeds the nameplate', () 
   assert.equal(c.run('powerMeter.plug(st, st.connectors[0]).kw'), 120);
 });
 
+test('the list of charging cars is led by readings that describe the station', () => {
+  const c = context(['js/power.js']);
+  const at = (id, from, perMin) => (m) => [id, Math.floor(from + m * perMin)];
+  const cars = [at('full', 82, 2), at('slow', 30, 1), at('fast', 30, 1.5)];
+  for (let i = 0; i <= 16; i++) {
+    c.s = [...cars.map((f) => f(i / 2)).map(([id, l]) => station(id, [plug(1, l)])), station('new', [plug(1, 50)])]; c.now = NOON + i * 30000;
+    c.run('powerMeter.observe(s, now)');
+  }
+  assert.equal(c.run('powerMeter.active(s).map((x) => x.station.id).join()'), 'fast,slow,full,new');
+});
+
 test('another car on the same plug starts a new measurement', () => {
   const c = context(['js/power.js']);
   watch(c, (m) => 40 + m * 2, 10);
@@ -67,6 +78,18 @@ test('another car on the same plug starts a new measurement', () => {
   assert.equal(c.run('powerMeter.plug(st, st.connectors[0])'), null, 'lower level');
   c.st = watch(c, () => 95, 0, { from: NOON + 11.5 * 60000 });
   assert.equal(c.run('powerMeter.plug(st, st.connectors[0])'), null, 'impossible jump');
+});
+
+test('the live feed: levels are strings, and null means unknown, not empty', () => {
+  const c = context(['js/api.js', 'js/power.js'], { fetch: async () => ({ ok: false }) });
+  const raw = (level) => ({ id: '1', name: 'A', marker1: '38.56', marker2: '68.77', connector_capacity: '120W', work_schedule: 'от 08:00 до 22:00', connectors_info: [{ connector_id: 1, status: 'Charging', charging_level: level }] });
+  for (let i = 0; i <= 20; i++) {
+    c.r = raw(i === 9 || i === 14 ? null : `${20 + i}.0`); c.now = NOON + i * 30000;
+    c.run('st = stationAPI.normalizeStation(r); powerMeter.observe([st], now)');
+  }
+  assert.equal(c.run('powerMeter.plug(st, st.connectors[0]).kw'), 72, '2 % a minute, through two missing readings');
+  c.r = raw(null);
+  assert.equal(c.run('new PowerMeter().plugHtml(stationAPI.normalizeStation(r), stationAPI.normalizeStation(r).connectors[0])'), '');
 });
 
 test('a station is judged by several charges; until then by nameplate ÷ plugs', () => {
@@ -97,6 +120,23 @@ test('nearest: a weak unit gives way to a normal one a little further, not to on
   assert.equal(order(at('weak', 0.5, 40), at('ok', 2, 120)), 'ok,weak');
   assert.equal(order(at('weak', 0.5, 40), at('ok', 6, 120)), 'weak,ok');
   assert.equal(order(at('b', 0.6, 120), at('a', 0.5, 120)), 'a,b', 'equal power: plain distance');
+});
+
+test('nearest: a missed GPS fix does not erase a recent one', async () => {
+  let now = NOON, answer = null;
+  const c = context(['js/geolocation.js'], {
+    Date: class extends Date { static now() { return now; } },
+    navigator: { geolocation: { getCurrentPosition: (ok, no) => (answer ? no(answer) : ok({ coords: { latitude: 38.5, longitude: 68.7, accuracy: 9 } })) } },
+  });
+  const ask = () => c.run('geoLocation.getUserLocation({ force: true }).then(() => true, () => false)');
+  const located = () => c.run('geoLocation.getPosition().isLocated');
+  assert.equal(await ask(), true);
+  answer = { code: 3 }; now += 2 * 60000;
+  assert.deepEqual([await ask(), located()], [false, true], 'two minutes old: still usable');
+  answer = { code: 1 };
+  assert.deepEqual([await ask(), located()], [false, false], 'access refused');
+  answer = null; await ask(); answer = { code: 3 }; now += 11 * 60000;
+  assert.deepEqual([await ask(), located()], [false, false], 'too old');
 });
 
 test('closed stations are not free, and are not remembered as free', () => {

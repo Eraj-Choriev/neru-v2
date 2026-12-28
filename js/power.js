@@ -85,6 +85,7 @@ class PowerMeter {
         const key = `${s.id}:${c.id}`;
         if (!c.isCharging) { this.sessions.delete(key); continue; }
         const level = Math.round(c.chargeLevel);
+        if (!level) continue; // the feed sends null for some charging cars: unknown, not empty
         let x = this.sessions.get(key);
         const sameCar = x && now - x.seen <= this.GAP_MS && level >= x.level &&
           level - x.level <= Math.max(5, (now - x.seen) / 60000 * 10); // no car gains 10 % a minute
@@ -185,11 +186,15 @@ class PowerMeter {
     return { kw, basis: typical ? 'measured' : 'rated', n: typical?.n || 0, rated, plugs, minutes: Math.round(this.TOP_UP_KWH / kw * 60) };
   }
 
-  /** Every plug charging now, strongest first, unmeasured last. */
+  /**
+   * Every plug charging now, strongest first. Cars above TAPER come after the
+   * rest, whatever they read: that figure is the car's doing, not the station's.
+   */
   active(stations) {
+    const rank = (x) => (!x.now ? 2 : x.connector.chargeLevel > this.TAPER ? 1 : 0);
     return stations.flatMap((s) => (s.connectors || []).filter((c) => c.isCharging || c.isStarting)
       .map((c) => ({ station: s, connector: c, now: this.plug(s, c) })))
-      .sort((a, b) => (b.now?.kw ?? -1) - (a.now?.kw ?? -1) || b.connector.chargeLevel - a.connector.chargeLevel);
+      .sort((a, b) => rank(a) - rank(b) || (b.now?.kw ?? -1) - (a.now?.kw ?? -1) || b.connector.chargeLevel - a.connector.chargeLevel);
   }
 
   static median(values) {
@@ -224,6 +229,7 @@ class PowerMeter {
     if (!connector.isCharging) return '';
     const t = (k) => i18n.t(k);
     const now = this.plug(station, connector);
+    if (!now && !connector.chargeLevel) return ''; // nothing to measure from
     const text = !now ? t('pwMeasuring')
       : [`≈${now.kw} ${t('kwUnit')}`, now.to80 && t('pwTo80').replace('{min}', now.to80)].filter(Boolean).join(' · ');
     return `<span class="conn-power${now ? '' : ' is-pending'}">${esc(text)}</span>`;

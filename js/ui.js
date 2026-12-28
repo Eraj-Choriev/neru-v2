@@ -760,12 +760,12 @@ class UI {
               <div class="conn-line">
                 <span class="conn-state conn-state--charging">${esc(i18n.t(c.isStarting ? 'startCharging' : 'charging'))}</span>
               </div>
-              <div class="conn-gauge">
+              ${level ? `<div class="conn-gauge">
                 <div class="conn-meter" role="progressbar" aria-valuenow="${level}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(i18n.t('chargeLabel'))}">
                   <span class="conn-meter-fill ${tone}" style="width:${level}%"></span>
                 </div>
                 <span class="conn-pct ${tone}">${level}<i>%</i></span>
-              </div>
+              </div>` : '' /* the feed does not always know the level; that is not 0 % */}
               ${typeof powerMeter !== 'undefined' ? powerMeter.plugHtml(station, c) : ''}
             </div>
           </div>`;
