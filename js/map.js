@@ -12,6 +12,43 @@ const PIN = {
   closed: '#566274',  // outside its opening hours
   offline: '#868e9d', // missing from the operator's feed
 };
+
+/** Outline icons of the station card: Lucide paths (ISC, js/vendor/LICENSES.txt). */
+const LUCIDE = {
+  activity: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+  arrow: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  check: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  coins: '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>',
+  external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  minus: '<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/>',
+  pin: '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  plug: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
+  timer: '<path d="M10 2h4"/><path d="m12 14 3-3"/><circle cx="12" cy="14" r="8"/>',
+  zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+};
+const icon = (name) => `<svg class="st-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${LUCIDE[name]}</svg>`;
+
+/**
+ * Make `node` read like `next`, touching only what differs. The nodes survive a
+ * refresh, so a charge bar glides to its new level instead of being redrawn, and
+ * focus and scroll stay where they were. A changed structure is simply replaced.
+ */
+function patchNode(node, next) {
+  if (node.isEqualNode(next)) return;
+  if (node.nodeName !== next.nodeName || node.childNodes.length !== next.childNodes.length) {
+    node.replaceWith(next);
+    return;
+  }
+  if (node.nodeName === 'NUMBER-FLOW') { node.dataset.value = next.dataset.value; return; } // it draws itself
+  if (node.nodeType !== 1) { node.nodeValue = next.nodeValue; return; }
+  for (const { name } of [...node.attributes]) if (!next.hasAttribute(name)) node.removeAttribute(name);
+  for (const { name, value } of next.attributes) if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+  const children = [...next.childNodes]; // replaceWith() below takes them out of `next`
+  [...node.childNodes].forEach((child, i) => patchNode(child, children[i]));
+}
+
 class StationMap {
   constructor() {
     this.map = null;
@@ -390,10 +427,10 @@ class StationMap {
     this.popupType = type;
     this.popupId = String(id);
     this.card = document.createElement('section');
-    this.card.className = 'nur-map-card neru-popup';
+    this.card.className = `nur-map-card neru-popup${type === 'station' ? ' st-card' : ''}`;
     this.card.setAttribute('role', 'dialog');
     this.card.setAttribute('aria-label', type === 'parking' ? i18n.t('pkPaidZone') : i18n.t('stations'));
-    this.card.innerHTML = '<div class="nur-map-grab" aria-hidden="true"></div><button class="nur-map-close" type="button" aria-label="' + this._esc(i18n.t('closePanel')) + '">×</button><div class="nur-map-card-body"></div>';
+    this.card.innerHTML = '<div class="nur-map-grab" aria-hidden="true"></div><button class="nur-map-close" type="button" aria-label="' + this._esc(i18n.t('closePanel')) + '">' + (type === 'station' ? icon('close') : '×') + '</button><div class="nur-map-card-body"></div>';
     const ids = this._groupIds(id, type === 'parking');
     if (ids.length > 1) {
       const nav = document.createElement('nav');
@@ -444,10 +481,19 @@ class StationMap {
   }
   _setCard(html) {
     const body = this.card?.querySelector('.nur-map-card-body');
-    if (body && body.innerHTML !== html) body.innerHTML = html;
+    if (body) {
+      const next = document.createElement('template');
+      next.innerHTML = html;
+      const nodes = [...next.content.childNodes];
+      // Opening fills the card; a refresh is patched into it.
+      body.childNodes.length === nodes.length
+        ? [...body.childNodes].forEach((node, i) => patchNode(node, nodes[i]))
+        : body.replaceChildren(...nodes);
+      body.querySelectorAll('number-flow[data-value]').forEach((el) => setNumber(el, Number(el.dataset.value), '%'));
+    }
     if (body && this._spider) {
       const number = this._spider.ids.indexOf(this.popupId) + 1;
-      const title = body.querySelector('.popup-title');
+      const title = body.querySelector('.popup-title, .st-name');
       if (number && title && !title.querySelector('.popup-map-number')) {
         const badge = document.createElement('span');
         badge.className = 'popup-map-number'; badge.textContent = `#${number}`; title.prepend(badge);
@@ -486,7 +532,7 @@ class StationMap {
     const point = this._spider?.positions.get(this.popupId) || projected;
     const top = Math.max(8, header?.bottom || 80) + 8;
     const bottom = dock?.height ? dock.top - 8 : bounds.bottom - 24;
-    const width = `${Math.min(306, bounds.width - 32)}px`;
+    const width = `${Math.min(this.popupType === 'station' ? 372 : 306, bounds.width - 32)}px`;
     const maxHeight = `${Math.max(100, bottom - top)}px`;
     if (this.card.style.width !== width) this.card.style.width = width;
     if (this.card.style.maxHeight !== maxHeight) this.card.style.maxHeight = maxHeight;
@@ -961,185 +1007,165 @@ class StationMap {
     return format(day.format(ms) === day.format(Date.now()) ? time : { day: 'numeric', month: 'short', ...time }).format(ms);
   }
 
+  /**
+   * The station card: what it is and whether it is free (forest header), what a
+   * plug gives, the plugs themselves, when it is open. Styles: "STATION CARD" in
+   * css/components.css. _setCard() patches a refresh in, so keep the markup of
+   * one state the same shape from poll to poll.
+   */
   buildPopup(station) {
-    const escHtml = (v) => this._esc(v);
+    const esc = (v) => this._esc(v);
+    const t = (k) => esc(i18n.t(k));
     const activeRoute = typeof stationRouter !== 'undefined' ? stationRouter.activeRoute : null;
-    const routeTargetsStation = activeRoute && String(activeRoute.station?.id) === String(station.id);
-    const recommendedConnector = routeTargetsStation
+    const onRoute = Boolean(activeRoute) && String(activeRoute.station?.id) === String(station.id);
+    const target = onRoute
       ? station.connectors.find((connector) => String(connector.id) === String(activeRoute.connectorId))
       : stationFinder.getRecommendedConnector(station);
-    const targetConnectorId = recommendedConnector?.id ?? null;
+    const targetId = target?.id ?? null;
 
-    // Schedule parsing
-    const sch = (typeof parseSchedule === 'function') ? parseSchedule(station.schedule) : null;
-    let scheduleTime = '';
-    let scheduleIsOpen = null;
-    let scheduleIs24 = false;
-    if (sch) {
-      scheduleIsOpen = sch.isOpen;
-      scheduleIs24 = sch.is24;
-      scheduleTime = sch.is24 ? '24/7' : `${sch.open}–${sch.close}`;
-    } else if (station.schedule) {
-      scheduleTime = station.schedule;
-    }
-
-    // Schedule row — shown once, with open/closed indicator
-    const CLOCK_SVG = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>`;
-    let scheduleRow = '';
-    if (scheduleTime) {
-      let openBadge = '';
-      if (scheduleIs24) {
-        openBadge = `<span class="open-now">${escHtml(i18n.t('open247'))}</span>`;
-      } else if (scheduleIsOpen !== null && !station.isOffline && (scheduleIsOpen || station.isClosed)) {
-        // Past closing time with cars still charging it is evidently open: no badge.
-        openBadge = !scheduleIsOpen
-          ? `<span class="open-closed">${escHtml(i18n.t('opensAt'))} ${escHtml(sch.open)}</span>`
-          : sch.closesIn <= 60
-            ? `<span class="open-soon">${escHtml(i18n.t('closesAt'))} ${escHtml(sch.close)}</span>`
-            : `<span class="open-now">${escHtml(i18n.t('openNow'))}</span>`;
-      }
-      scheduleRow = `
-        <div class="popup-schedule-row">
-          <span class="popup-schedule-icon">${CLOCK_SVG}</span>
-          ${scheduleIs24 ? '' : `<span class="popup-schedule-time">${escHtml(scheduleTime)}</span>`}
-          ${openBadge}
-        </div>`;
-    }
-
-    // Distance chip — only when user location is known; no schedule fallback
-    const PIN_SVG = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>`;
-    let distChip = '';
-    if (typeof geoLocation !== 'undefined' && geoLocation.userLat != null && geoLocation.userLng != null) {
-      const km = GeoLocation.distanceBetween(geoLocation.userLat, geoLocation.userLng, station.lat, station.lng);
-      const d = GeoLocation.formatDistance(km);
-      distChip = `
-        <div class="chip chip--dist">
-          <span class="chip-icon">${PIN_SVG}</span>
-          <span class="chip-value">${escHtml(d.value)}<span class="unit">${escHtml(i18n.t(d.unit))}</span></span>
-        </div>`;
-    }
-
-    // Status indicator
-    const free = station.freeConnectors;
-    const total = station.totalConnectors;
-    const dotCls = station.isOffline || station.isClosed ? 'status-off'
-      : total > 0 && free === total ? 'status-all-free' : free > 0 ? 'status-partial' : 'status-busy';
-    const dotLabel = station.isOffline ? escHtml(i18n.t('stationOffline'))
-      : station.isClosed ? escHtml(i18n.t('stationClosed'))
-      : total > 0 && free === total
-      ? escHtml(i18n.t('freeNow'))
-      : free > 0
-        ? `${free}/${total} · ${escHtml(i18n.t('available'))}`
-        : escHtml(i18n.t('busy'));
+    const { freeConnectors: free, totalConnectors: total } = station;
+    const [state, status] = station.isOffline ? ['off', t('stationOffline')]
+      : station.isClosed ? ['off', t('stationClosed')]
+      : total > 0 && free === total ? ['free', t('freeNow')]
+      : free > 0 ? ['partial', `${free}/${total} · ${t('available')}`]
+      : ['busy', t('busy')];
 
     // Address only if different from station name
     const showAddress = station.address && station.address.trim() !== station.name.trim();
 
-    // Connector rows.
-    // Each row answers one question in order: which plug, what state, and —
-    // when it is busy — when it frees up. The meter shows the real charge
-    // level, so its width always matches the number printed beside it.
-    const connRows = station.connectors.map((c) => {
-      if (c.isAvailable) {
-        const isTarget = targetConnectorId != null && String(c.id) === String(targetConnectorId);
-        return `
-          <div class="conn conn--free ${isTarget ? 'conn--target' : ''}">
-            <span class="conn-id" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Zm6 9v4"/></svg></span>
-            <span class="conn-number">${escHtml(i18n.t('connectorLabel'))} ${escHtml(c.id)}${isTarget ? `<small class="conn-target-label">${escHtml(i18n.t(routeTargetsStation ? 'routeTarget' : 'recommendedConnector'))}</small>` : ''}</span>
-            <span class="conn-state">
-              <svg class="conn-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg>
-              ${escHtml(i18n.t('available'))}
-            </span>
-          </div>`;
-      }
-
-      const isTarget = targetConnectorId != null && String(c.id) === String(targetConnectorId);
-      const level = Math.max(0, Math.min(100, Math.round(c.chargeLevel || 0)));
-      if (c.isCharging || c.isStarting || level > 0) {
-        const tone = level >= 80 ? 'tone-high' : level >= 40 ? 'tone-mid' : 'tone-low';
-        return `
-          <div class="conn conn--charging ${isTarget ? 'conn--target' : ''}">
-            <span class="conn-id" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Zm6 9v4"/></svg></span>
-            <span class="conn-number">${escHtml(i18n.t('connectorLabel'))} ${escHtml(c.id)}${isTarget ? `<small class="conn-target-label">${escHtml(i18n.t('routeTarget'))}</small>` : ''}</span>
-            <div class="conn-body">
-              <div class="conn-line">
-                <span class="conn-state conn-state--charging"><svg class="conn-state-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 13h6l-1 9 11-13h-7z"/></svg>${escHtml(i18n.t(c.isStarting ? 'startCharging' : 'charging'))}</span>
-              </div>
-              ${level ? `<div class="conn-gauge">
-                <div class="conn-meter" role="progressbar" aria-valuenow="${level}" aria-valuemin="0" aria-valuemax="100" aria-label="${escHtml(i18n.t('chargeLabel'))}">
-                  <span class="conn-meter-fill ${tone}" style="width:${level}%"></span>
-                </div>
-                <span class="conn-pct ${tone}">${level}<i>%</i></span>
-              </div>` : '' /* the feed does not always know the level; that is not 0 % */}
-              ${typeof powerMeter !== 'undefined' ? powerMeter.plugHtml(station, c) : ''}
-            </div>
-          </div>`;
-      }
-
-      return `
-        <div class="conn conn--busy ${isTarget ? 'conn--target' : ''}">
-          <span class="conn-id" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Zm6 9v4"/></svg></span>
-          <span class="conn-number">${escHtml(i18n.t('connectorLabel'))} ${escHtml(c.id)}${isTarget ? `<small class="conn-target-label">${escHtml(i18n.t('routeTarget'))}</small>` : ''}</span>
-          <span class="conn-state conn-state--busy"><svg class="conn-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>${escHtml(i18n.t('occupied'))}</span>
-        </div>`;
-    }).join('');
-    const connSectionHead = station.connectors.length
-      ? `<div class="conn-section-head"><span>${escHtml(i18n.t('connectors'))}</span></div>`
-      : '';
-
-    const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${station.lat},${station.lng}`;
+    // Distance only when the user's location is known
+    let distance = '';
+    if (typeof geoLocation !== 'undefined' && geoLocation.userLat != null && geoLocation.userLng != null) {
+      const d = GeoLocation.formatDistance(
+        GeoLocation.distanceBetween(geoLocation.userLat, geoLocation.userLng, station.lat, station.lng));
+      distance = `<span class="st-pill st-pill--dist">${icon('pin')}<span>${esc(d.value)} <small>${t(d.unit)}</small></span></span>`;
+    }
 
     // Say what is known — it is missing from the operator's list — and when it
     // was last there. The feed never gives a reason, so neither does the card.
     const offlineNote = station.isOffline
-      ? `<p class="popup-offline">${escHtml(i18n.t('offlineNote'))} <strong>${escHtml(i18n.t('lastSeenAt'))} ${escHtml(this._when(station.lastSeen))}</strong></p>`
+      ? `<p class="st-offline">${t('offlineNote')} <strong>${t('lastSeenAt')} ${esc(this._when(station.lastSeen))}</strong></p>`
+      : '';
+    const plugs = station.connectors.length
+      ? `<section class="st-plugs">
+          <h4 class="sr-only">${t('connectors')}</h4>
+          <ul>${station.connectors.map((c) => this._plugRow(station, c, { targetId, onRoute })).join('')}</ul>
+        </section>`
       : '';
 
+    const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${station.lat},${station.lng}`;
+    const actions = station.isOffline
+      ? `<a class="st-btn st-btn--quiet" href="${directionsUrl}" target="_blank" rel="noopener">${icon('external')}${t('openGoogleMaps')}</a>`
+      : `<button class="st-btn st-btn--route" type="button" data-action="route" data-station-id="${esc(station.id)}" data-connector-id="${esc(targetId ?? '')}" ${
+          targetId == null ? `disabled title="${t('noAvailableConnectors')}"` : `aria-label="${t('routeToConnector')} #${esc(targetId)}"`}>${t('routeLabel')}${icon('arrow')}</button>
+        <a class="st-btn st-btn--quiet st-btn--icon" href="${directionsUrl}" target="_blank" rel="noopener" title="${t('openGoogleMaps')}" aria-label="${t('openGoogleMaps')}">${icon('external')}</a>`;
+
     return `
-      <div class="popup-content">
-        <div class="popup-head">
-          <div class="popup-status-row">
-            <span class="popup-dot ${dotCls}" aria-hidden="true"></span>
-            <span class="popup-dot-label">${dotLabel}</span>
-          </div>
-          <h3 class="popup-title">${escHtml(station.name)}</h3>
-          ${showAddress ? `<p class="popup-address">${escHtml(station.address)}</p>` : ''}
+      <header class="st-head">
+        <p class="st-status" data-state="${state}">${status}</p>
+        <h3 class="st-name">${esc(station.name)}</h3>
+        ${showAddress ? `<p class="st-address">${esc(station.address)}</p>` : ''}
+        <div class="st-meta">
+          <span class="st-pill st-pill--price">${icon('coins')}<span><strong>${esc(station.tariff)}</strong> <small>${t('somoniPerKwh')}</small></span></span>
+          ${distance}
+          <span class="st-brand" aria-hidden="true"></span>
         </div>
-
-        <div class="popup-divider"></div>
-
-        <div class="chip-row">
-          <div class="chip chip--tariff">
-            <span class="chip-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 8.5h3a2 2 0 0 1 0 4h-3v4"/><path d="M9.5 12.5h3.5"/></svg></span>
-            <span class="chip-value">${escHtml(station.tariff)}<span class="unit"> ${escHtml(i18n.t('somoniPerKwh'))}</span></span>
-          </div>
-          ${distChip}
-        </div>
-
+      </header>
+      <div class="st-body">
         ${offlineNote}
-        ${typeof powerMeter !== 'undefined' ? powerMeter.stationHtml(station) : ''}
-        ${scheduleRow}
-        ${typeof stationAnalytics !== 'undefined' ? stationAnalytics.stationHistoryHtml(station.id) : ''}
-        ${connSectionHead}
-        <div class="conn-list">${connRows}</div>
-
-        ${station.isOffline ? `
-        <div class="popup-actions popup-actions--single">
-          <a href="${directionsUrl}" target="_blank" rel="noopener" class="btn btn-ghost">${escHtml(i18n.t('openGoogleMaps'))}</a>
-        </div>
-      </div>` : `
-        <div class="popup-actions">
-          <button class="btn btn-primary" data-action="route" data-station-id="${escHtml(station.id)}" data-connector-id="${escHtml(targetConnectorId ?? '')}" aria-label="${escHtml(i18n.t('routeToConnector'))} #${escHtml(targetConnectorId ?? '')}" ${targetConnectorId == null ? 'disabled' : ''}>
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 12 5 10 9 14 15 8 19 12"/><path d="M3 18h18"/></svg>
-            ${escHtml(i18n.t('routeLabel'))}
-            <span class="btn-arrow" aria-hidden="true">→</span>
-          </button>
-          <a href="${directionsUrl}" target="_blank" rel="noopener" class="btn btn-ghost btn-icon-only" title="${escHtml(i18n.t('openGoogleMaps'))}">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-          </a>
-        </div>
-      </div>`}
+        ${this._powerPanel(station)}
+        ${this._stationFacts(station)}
+        ${plugs}
+      </div>
+      <footer class="st-actions">${actions}</footer>
     `;
+  }
+
+  /** What one plug gives, kept visibly apart from what is written on the unit. */
+  _powerPanel(station) {
+    const x = typeof powerMeter !== 'undefined' ? powerMeter.expected(station) : null;
+    if (!x || !x.rated) return '';
+    const t = (k) => this._esc(i18n.t(k));
+    return `
+      <section class="st-power" data-basis="${x.basis}">
+        <div class="st-power-plug">
+          <span class="st-label">${icon('zap')}${t('pwPerPlug')}</span>
+          <strong class="st-kw">≈${x.kw} <small>${t('kwUnit')}</small></strong>
+          <span class="st-note">${this._esc(powerMeter.basisText(x))}</span>
+        </div>
+        <dl class="st-power-side">
+          <div><dt>${t('stWhole')}</dt><dd>${x.rated} ${t('kwUnit')}</dd></div>
+          <div><dt>${t('stTopUp').replace('{kwh}', powerMeter.TOP_UP_KWH)}</dt><dd>≈${x.minutes} ${t('minSuffix')}</dd></div>
+        </dl>
+      </section>`;
+  }
+
+  /** Opening hours, and how busy this device has seen the station. */
+  _stationFacts(station) {
+    const esc = (v) => this._esc(v);
+    const t = (k) => esc(i18n.t(k));
+    const fact = (glyph, label, value, note = '') => `
+      <div class="st-fact">
+        <dt class="st-label">${icon(glyph)}${label}</dt>
+        <dd>${value}${note}</dd>
+      </div>`;
+    const facts = [];
+
+    const sch = typeof parseSchedule === 'function' ? parseSchedule(station.schedule) : null;
+    const hours = sch ? (sch.is24 ? i18n.t('open247') : `${sch.open}–${sch.close}`) : station.schedule;
+    if (hours) {
+      // Past closing time with cars still charging it is evidently open: no note.
+      const note = !sch || sch.is24 || station.isOffline || !(sch.isOpen || station.isClosed) ? null
+        : !sch.isOpen ? ['closed', `${t('opensAt')} ${esc(sch.open)}`]
+        : sch.closesIn <= 60 ? ['soon', `${t('closesAt')} ${esc(sch.close)}`]
+        : ['open', t('openNow')];
+      facts.push(fact('clock', t('schedule'), esc(hours),
+        note ? `<small class="st-open" data-state="${note[0]}">${note[1]}</small>` : ''));
+    }
+
+    const usage = typeof stationAnalytics !== 'undefined' ? stationAnalytics.stationUsage(station.id) : null;
+    if (usage) {
+      facts.push(fact('activity', t('stUsage'), esc(usage.band), 
+        // Word joiners: the hours wrap as one piece, not at their dash.
+        usage.window ? `<small>${esc(usage.window.replace('–', '\u2060–\u2060'))}</small>` : ''));
+    }
+    return facts.length ? `<dl class="st-facts">${facts.join('')}</dl>` : '';
+  }
+
+  /**
+   * One plug: which, what state and, when a car is on it, how full that car is
+   * and when it frees up. State and level never share a colour: amber is
+   * "charging", green is the battery.
+   */
+  _plugRow(station, c, { targetId, onRoute }) {
+    const esc = (v) => this._esc(v);
+    const t = (k) => esc(i18n.t(k));
+    const level = Math.max(0, Math.min(100, Math.round(c.chargeLevel || 0)));
+    const state = c.isAvailable ? 'free' : c.isCharging || c.isStarting || level > 0 ? 'charging' : 'busy';
+    const label = state === 'free' ? 'available' : state === 'busy' ? 'occupied' : c.isStarting ? 'startCharging' : 'charging';
+    const isTarget = targetId != null && String(c.id) === String(targetId);
+
+    // The feed does not always know the level; that is not 0 %.
+    const known = state === 'charging' && level > 0;
+    const now = known && typeof powerMeter !== 'undefined' ? powerMeter.plug(station, c) : null;
+    const facts = known && c.isCharging && typeof powerMeter !== 'undefined'
+      ? `<p class="st-plug-facts"${now ? '' : ' data-pending'}>
+          <span>${icon('zap')}<span>${now ? `≈${now.kw} ${t('kwUnit')}` : t('pwMeasuring')}</span></span>
+          <span${now?.to80 ? '' : ' hidden'}>${icon('timer')}<span>${now?.to80 ? t('pwTo80').replace('{min}', now.to80) : ''}</span></span>
+        </p>` : '';
+
+    return `
+      <li class="st-plug" data-state="${state}"${isTarget ? ' data-target' : ''}>
+        <span class="st-plug-icon">${icon('plug')}</span>
+        <div class="st-plug-id">
+          <strong>${t('connectorLabel')} ${esc(c.id)}</strong>
+          <span class="st-plug-state">${icon(state === 'free' ? 'check' : state === 'busy' ? 'minus' : 'zap')}${t(label)}</span>
+        </div>
+        ${isTarget ? `<span class="st-plug-target">${t(onRoute ? 'routeTarget' : 'recommendedConnector')}</span>` : ''}
+        ${known ? `<number-flow class="st-plug-level" data-value="${level}" aria-hidden="true">${level}%</number-flow>
+        <div class="st-meter" role="progressbar" aria-valuenow="${level}" aria-valuemin="0" aria-valuemax="100" aria-label="${t('chargeLabel')}" style="--level:${level}"><i></i></div>
+        ${facts}` : ''}
+      </li>`;
   }
 
 }

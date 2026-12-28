@@ -190,6 +190,9 @@ const translations = {
     anLevel: 'заряд',
     // real power, live split, switched-off stations, parking regions
     pwPerPlug: 'Қувва ба як пайвасткунак',
+    stWhole: 'Тамоми истгоҳ',
+    stTopUp: 'Заряди {kwh} кВт·ч',
+    stUsage: 'Серодамӣ',
     pwOf: 'аз {kw} кВт',
     pwMeasured: 'Чен карда шуд, зарядгирӣ',
     pwNetwork: 'Одатан дар шабака, зарядгирӣ',
@@ -647,6 +650,9 @@ const translations = {
     anLevel: 'заряд',
     // real power, live split, switched-off stations, parking regions
     pwPerPlug: 'Мощность на один разъём',
+    stWhole: 'Вся станция',
+    stTopUp: 'Зарядка на {kwh} кВт·ч',
+    stUsage: 'Загруженность',
     pwOf: 'из {kw} кВт',
     pwMeasured: 'Измерено, зарядок',
     pwNetwork: 'Обычно по сети, зарядок',
@@ -1104,6 +1110,9 @@ const translations = {
     anLevel: 'charge',
     // real power, live split, switched-off stations, parking regions
     pwPerPlug: 'Power per plug',
+    stWhole: 'Whole station',
+    stTopUp: 'Adding {kwh} kWh',
+    stUsage: 'How busy',
     pwOf: 'of {kw} kW',
     pwMeasured: 'Measured, charges',
     pwNetwork: 'Network typical, charges',

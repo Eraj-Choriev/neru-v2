@@ -74,6 +74,19 @@ test('a healthy API gets one request; the relay steps in on failure or silence',
   assert.deepEqual(await run((u) => (u === 'D' ? new Promise(() => {}) : Promise.resolve(ok(u))), 20), { urls: 'D,R', from: 'R' });
 });
 
+test('an operator that needs 16 seconds is slow, not down', async () => {
+  // The page's own timers run a hundred times faster: 16 s is 160 ms.
+  const c = context(['js/api.js'], {
+    setTimeout: (f, ms) => setTimeout(f, ms / 100),
+    fetch: (url, { signal }) => new Promise((ok, no) => {
+      signal.addEventListener('abort', () => no(new Error('gave up')));
+      setTimeout(() => ok({ ok: true, json: async () => ({ ok: true }) }), 160);
+    }),
+  });
+  c.opts = { direct: 'D', relay: 'R', valid: (d) => d.ok };
+  assert.equal((await c.run('fetchFeed(opts)')).ok, true);
+});
+
 test('units of one forecourt are one site; the same name 2 km away is another', () => {
   const c = context(['js/api.js']);
   c.list = [{ name: 'Парк №1', lat: 38.56, lng: 68.77 }, { name: 'Парк  №2', lat: 38.5601, lng: 68.7701 }, { name: 'Парк №1', lat: 38.58, lng: 68.77 }];

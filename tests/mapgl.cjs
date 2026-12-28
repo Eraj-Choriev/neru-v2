@@ -154,3 +154,66 @@ test('a six-station cluster opens directly without a second zoom',()=>{
  handler({target:{type:'cluster',data:Array.from({length:6},(_,i)=>({coordinates:[i,i]}))},lngLat:[0,0]});
  assert.equal(opened,6);assert.equal(zoomed,0);
 });
+
+// ---- Station card ----
+function cardSetup(extra={}) {
+  const {s,c}=setup();
+  const free=x=>x.connectors.find(p=>p.isAvailable)||null;
+  c.i18n.getLang=()=>'ru';
+  Object.assign(c,{stationFinder:{getRecommendedConnector:free},
+    powerMeter:{TOP_UP_KWH:30,expected:()=>({kw:41,basis:'measured',n:5,rated:120,plugs:2,minutes:44}),basisText:x=>`${x.basis}: ${x.n}`,
+      plug:(_,p)=>p.id===1?{kw:36,to80:52}:null},...extra});
+  return {s,c};
+}
+const plug=(id,status,chargeLevel=0)=>({id,status,chargeLevel,isAvailable:status==='Available',isCharging:status==='Charging',isStarting:status==='Start charging'});
+const cardStation=(connectors,more={})=>{const freeConnectors=connectors.filter(p=>p.isAvailable).length;
+  return {id:'7',name:'citypower',address:'citypower',lat:38.5,lng:68.7,tariff:1.56,schedule:'',connectors,freeConnectors,totalConnectors:connectors.length,...more};};
+const rowOf=(html,id)=>html.split('<li ').find(row=>row.includes(`connectorLabel ${id}<`));
+
+test('the card keeps what a plug gives apart from what the whole station has',()=>{
+  const {s}=cardSetup();const html=s.buildPopup(cardStation([plug(1,'Charging',28),plug(2,'Charging',52)]));
+  const [plugSide,stationSide]=html.split('st-power-side');
+  assert.match(plugSide,/pwPerPlug[\s\S]*≈41 [\s\S]*measured: 5/);assert.doesNotMatch(plugSide,/120/);
+  assert.match(stationSide,/<dt>stWhole<\/dt><dd>120 kwUnit/);
+});
+test('each plug shows its own state, level, power and time to 80 %; unknown is never 0 %',()=>{
+  const {s}=cardSetup();
+  const html=s.buildPopup(cardStation([plug(1,'Charging',28),plug(2,'Charging',52),plug(3,'Charging',0),plug(4,'Available'),plug(5,'Start charging'),plug(6,'Broken')]));
+  assert.match(rowOf(html,1),/data-state="charging"[\s\S]*aria-valuenow="28"[\s\S]*--level:28[\s\S]*≈36 kwUnit[\s\S]*pwTo80/);
+  assert.match(rowOf(html,2),/data-pending[\s\S]*pwMeasuring[\s\S]*hidden/);
+  assert.match(rowOf(html,3),/data-state="charging"/);assert.doesNotMatch(rowOf(html,3),/%|progressbar/);
+  assert.match(rowOf(html,4),/data-state="free" data-target[\s\S]*available[\s\S]*recommendedConnector/);
+  assert.match(rowOf(html,5),/startCharging/);assert.match(rowOf(html,6),/data-state="busy"[\s\S]*occupied/);
+});
+test('the header state and the route button follow the live status',()=>{
+  const {s}=cardSetup();const state=html=>html.match(/st-status" data-state="(\w+)"/)[1];
+  const busy=s.buildPopup(cardStation([plug(1,'Charging',28)]));
+  assert.equal(state(busy),'busy');assert.match(busy,/data-action="route"[^>]*disabled/);
+  const partial=s.buildPopup(cardStation([plug(1,'Charging',28),plug(2,'Available')]));
+  assert.equal(state(partial),'partial');assert.match(partial,/data-station-id="7" data-connector-id="2"/);assert.doesNotMatch(partial,/disabled/);
+  assert.equal(state(s.buildPopup(cardStation([plug(1,'Available')]))),'free');
+  assert.equal(state(s.buildPopup(cardStation([plug(1,'Available')],{isClosed:true}))),'off');
+  const offline=s.buildPopup(cardStation([],{isOffline:true,lastSeen:Date.UTC(2026,11,28)}));
+  assert.equal(state(offline),'off');assert.doesNotMatch(offline,/data-action="route"/);assert.match(offline,/google\.com\/maps/);
+});
+test('names from the feed cannot inject markup into the card',()=>{
+  const {s}=cardSetup();
+  const html=s.buildPopup(cardStation([plug('"><img src=x>','Available')],{name:'<img src=x>',address:'"<b>',schedule:'<i>'}));
+  assert.doesNotMatch(html,/<img|<b>|<i>/);
+});
+test('a refresh moves the charge bar it already has; a changed structure is replaced',()=>{
+  class Node {
+    constructor(name,attrs={},kids=[]){this.nodeName=name;this.nodeType=1;this.map=new Map(Object.entries(attrs));this.childNodes=kids;kids.forEach(k=>{k.parent=this;});}
+    get attributes(){return [...this.map].map(([name,value])=>({name,value}));}
+    hasAttribute(n){return this.map.has(n);} getAttribute(n){return this.map.get(n)??null;}
+    setAttribute(n,v){this.map.set(n,v);} removeAttribute(n){this.map.delete(n);}
+    isEqualNode(o){const flat=x=>JSON.stringify([x.nodeName,[...x.map],x.childNodes.map(flat)]);return flat(this)===flat(o);}
+    replaceWith(o){this.parent.childNodes[this.parent.childNodes.indexOf(this)]=o;o.parent=this.parent;}
+  }
+  const {c}=setup();const patch=vm.runInContext('patchNode',c);
+  const row=(level,extra=[])=>new Node('LI',{},[new Node('DIV',{style:`--level:${level}`},[new Node('I')]),...extra]);
+  const list=new Node('UL',{},[row(28),row(52)]);const [first,second]=list.childNodes,bar=first.childNodes[0];
+  patch(list,new Node('UL',{},[row(34),row(52,[new Node('P')])]));
+  assert.equal(list.childNodes[0],first);assert.equal(first.childNodes[0],bar);assert.equal(bar.getAttribute('style'),'--level:34');
+  assert.notEqual(list.childNodes[1],second);assert.equal(list.childNodes[1].childNodes.length,2);
+});

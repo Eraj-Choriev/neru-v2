@@ -7,12 +7,16 @@ const API_URL = 'https://api.parking.dc.tj/api/v1/getMarkerPower';
 // CORS and no third party. It replaced allorigins.win, which died (HTTP 522).
 const API_RELAY = '/api/feed/power';
 
+// The operator's server is often slow rather than down: 5-16 s an answer on the
+// afternoon of 2026-12-28. Giving up at 12 s left the map empty on a first visit.
+const FEED_TIMEOUT_MS = 25000;
+
 /**
  * Fetch one operator feed, direct first. The relay is a hedge, not a race: it
  * starts when the direct request fails, or has been silent for `hedgeMs`, so a
  * healthy API gets one request per refresh instead of two.
  */
-async function fetchFeed({ direct, relay, valid, timeoutMs = 12000, hedgeMs = 4000 }) {
+async function fetchFeed({ direct, relay, valid, timeoutMs = FEED_TIMEOUT_MS, hedgeMs = 4000 }) {
   const controllers = [new AbortController(), new AbortController()];
   const attempt = async (url, controller) => {
     const timeout = setTimeout(() => controller.abort(), timeoutMs);

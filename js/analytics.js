@@ -220,15 +220,13 @@ class StationAnalytics {
   }
 
   /**
-   * The history row shown on a station card and in its map popup. One
-   * function for both, so the two never drift — the wait banner is already
-   * written out twice and the second copy is where bugs live.
+   * What this device has seen of a station, in the driver's words:
+   * { band: 'often busy', window: 'busiest 17:00–20:00' | '' }, or null until
+   * there is enough to say. The map card and the results read the same answer.
    */
-  stationHistoryHtml(id) {
+  stationUsage(id) {
     const insight = this.stationInsight(id);
-    if (!insight || insight.rate === null) return '';
-
-    const t = (k) => i18n.t(k);
+    if (!insight || insight.rate === null) return null;
 
     // A percentage was the wrong unit here. "Free in 100% of observations"
     // names our sampling method, not the station, and the number invites a
@@ -238,19 +236,24 @@ class StationAnalytics {
     const band = insight.rate >= 0.85 ? 'histUsuallyFree'
       : insight.rate >= 0.45 ? 'histSometimesBusy'
       : 'histOftenBusy';
-    const parts = [t(band)];
-
-    if (insight.busy) {
-      const hh = (h) => `${String(h).padStart(2, '0')}:00`;
-      parts.push(t('histBusyWindow')
+    const hh = (h) => `${String(h).padStart(2, '0')}:00`;
+    return {
+      band: i18n.t(band),
+      window: insight.busy ? i18n.t('histBusyWindow')
         .replace('{from}', hh(insight.busy.from))
-        .replace('{to}', hh(insight.busy.to)));
-    }
+        .replace('{to}', hh(insight.busy.to)) : '',
+    };
+  }
+
+  /** The same as one line, for a card in the results. */
+  stationHistoryHtml(id) {
+    const usage = this.stationUsage(id);
+    if (!usage) return '';
 
     return `
       <p class="hist-row">
         <svg class="hist-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>
-        <span class="hist-text">${esc(parts.join(' · '))}</span>
+        <span class="hist-text">${esc([usage.band, usage.window].filter(Boolean).join(' · '))}</span>
       </p>`;
   }
 
